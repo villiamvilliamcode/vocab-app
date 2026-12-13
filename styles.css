@@ -1540,6 +1540,27 @@ button {
   color: var(--success-mint);
 }
 
+.auth-link-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.auth-text-btn {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent-gold);
+  padding: 2px 4px;
+}
+
+.auth-text-btn:hover {
+  text-decoration: underline;
+}
+
+.auth-text-btn[hidden] {
+  display: none;
+}
+
 .daily-pill {
   display: inline-flex;
   align-items: center;

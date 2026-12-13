@@ -441,16 +441,40 @@
             <input id="input-auth-email" class="field-input" type="email" required placeholder="you@example.com" autocomplete="email" />
           </label>
 
-          <label class="field">
+          <label id="auth-password-field" class="field">
             <span class="field-label">密碼 (Password)</span>
             <input id="input-auth-password" class="field-input" type="password" required minlength="6" placeholder="最少 6 個字元" autocomplete="current-password" />
           </label>
+
+          <div class="auth-link-row">
+            <button id="btn-forgot-password" type="button" class="auth-text-btn">忘記密碼？</button>
+            <button id="btn-back-to-signin" type="button" class="auth-text-btn" hidden>返回登入</button>
+          </div>
 
           <p id="auth-message" class="auth-message" hidden></p>
 
           <button id="btn-auth-submit" type="submit" class="btn btn-primary btn-full">登入並同步</button>
         </form>
       </div>
+
+      <!-- Password Recovery (Set New Password) View -->
+      <form id="auth-recovery-view" class="form-grid" hidden>
+        <p class="modal-hint">驗證成功！請設定你的新密碼（最少 6 個字元）。</p>
+
+        <label class="field">
+          <span class="field-label">新密碼</span>
+          <input id="input-new-password" class="field-input" type="password" required minlength="6" placeholder="輸入新密碼（最少 6 個字元）" autocomplete="new-password" />
+        </label>
+
+        <label class="field">
+          <span class="field-label">確認新密碼</span>
+          <input id="input-confirm-password" class="field-input" type="password" required minlength="6" placeholder="再次輸入新密碼" autocomplete="new-password" />
+        </label>
+
+        <p id="auth-recovery-message" class="auth-message" hidden></p>
+
+        <button id="btn-update-password" type="submit" class="btn btn-primary btn-full">更新密碼並登入</button>
+      </form>
 
       <!-- Signed-In View -->
       <div id="auth-signed-in-view" class="form-grid" hidden>

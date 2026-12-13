@@ -38,7 +38,8 @@
     auth: {
       user: null,
       displayName: "",
-      mode: "signin", // "signin" | "signup"
+      mode: "signin", // "signin" | "signup" | "reset"
+      inRecovery: false,
       syncStatus: "offline", // "offline" | "syncing" | "synced" | "error"
       lastSyncedAt: null,
     },
@@ -260,16 +261,24 @@
     authModal: document.getElementById("auth-modal"),
     btnCloseAuth: document.getElementById("btn-close-auth"),
     authSignedOutView: document.getElementById("auth-signed-out-view"),
+    authRecoveryView: document.getElementById("auth-recovery-view"),
     authSignedInView: document.getElementById("auth-signed-in-view"),
     btnAuthModeSignIn: document.getElementById("btn-auth-mode-signin"),
     btnAuthModeSignUp: document.getElementById("btn-auth-mode-signup"),
     authForm: document.getElementById("auth-form"),
     authDisplayNameField: document.getElementById("auth-display-name-field"),
+    authPasswordField: document.getElementById("auth-password-field"),
     inputAuthName: document.getElementById("input-auth-name"),
     inputAuthEmail: document.getElementById("input-auth-email"),
     inputAuthPassword: document.getElementById("input-auth-password"),
+    btnForgotPassword: document.getElementById("btn-forgot-password"),
+    btnBackToSignIn: document.getElementById("btn-back-to-signin"),
     authMessage: document.getElementById("auth-message"),
     btnAuthSubmit: document.getElementById("btn-auth-submit"),
+    inputNewPassword: document.getElementById("input-new-password"),
+    inputConfirmPassword: document.getElementById("input-confirm-password"),
+    authRecoveryMessage: document.getElementById("auth-recovery-message"),
+    btnUpdatePassword: document.getElementById("btn-update-password"),
     profileDisplayName: document.getElementById("profile-display-name"),
     profileEmail: document.getElementById("profile-email"),
     profileSyncStatus: document.getElementById("profile-sync-status"),
@@ -1734,6 +1743,16 @@
 
   function renderAuthUI() {
     const user = state.auth.user;
+
+    if (state.auth.inRecovery) {
+      dom.authSignedOutView.hidden = true;
+      dom.authSignedInView.hidden = true;
+      dom.authRecoveryView.hidden = false;
+      return;
+    }
+
+    dom.authRecoveryView.hidden = true;
+
     if (user) {
       const name =
         state.auth.displayName ||
@@ -1777,20 +1796,45 @@
   function setAuthMode(mode) {
     state.auth.mode = mode;
     const isSignUp = mode === "signup";
+    const isReset = mode === "reset";
+
     dom.btnAuthModeSignIn.classList.toggle("is-active", !isSignUp);
     dom.btnAuthModeSignUp.classList.toggle("is-active", isSignUp);
     dom.authDisplayNameField.hidden = !isSignUp;
-    dom.btnAuthSubmit.textContent = isSignUp ? "建立帳戶並同步" : "登入並同步";
-    dom.inputAuthPassword.autocomplete = isSignUp ? "new-password" : "current-password";
+    dom.authPasswordField.hidden = isReset;
+    dom.inputAuthPassword.required = !isReset;
+    dom.btnForgotPassword.hidden = isSignUp || isReset;
+    dom.btnBackToSignIn.hidden = !isReset;
+
+    if (isReset) {
+      dom.btnAuthSubmit.textContent = "寄送重設密碼電郵";
+    } else if (isSignUp) {
+      dom.btnAuthSubmit.textContent = "建立帳戶並同步";
+      dom.inputAuthPassword.autocomplete = "new-password";
+    } else {
+      dom.btnAuthSubmit.textContent = "登入並同步";
+      dom.inputAuthPassword.autocomplete = "current-password";
+    }
+
     dom.authMessage.hidden = true;
   }
 
-  function showAuthMessage(text, type = "info") {
-    dom.authMessage.textContent = text;
-    dom.authMessage.classList.remove("is-error", "is-success");
-    if (type === "error") dom.authMessage.classList.add("is-error");
-    if (type === "success") dom.authMessage.classList.add("is-success");
-    dom.authMessage.hidden = false;
+  function showAuthMessage(text, type = "info", targetEl = dom.authMessage) {
+    targetEl.textContent = text;
+    targetEl.classList.remove("is-error", "is-success");
+    if (type === "error") targetEl.classList.add("is-error");
+    if (type === "success") targetEl.classList.add("is-success");
+    targetEl.hidden = false;
+  }
+
+  function openRecoveryModal() {
+    state.auth.inRecovery = true;
+    dom.authRecoveryMessage.hidden = true;
+    dom.inputNewPassword.value = "";
+    dom.inputConfirmPassword.value = "";
+    renderAuthUI();
+    dom.authModal.hidden = false;
+    dom.inputNewPassword.focus();
   }
 
   function openAuthModal() {
@@ -1896,6 +1940,38 @@
     const password = dom.inputAuthPassword.value;
     const displayName = dom.inputAuthName.value.trim();
 
+    if (state.auth.mode === "reset") {
+      if (!email) {
+        showAuthMessage("請先輸入你註冊時使用的電郵地址。", "error");
+        return;
+      }
+
+      dom.btnAuthSubmit.disabled = true;
+      dom.authMessage.hidden = true;
+      try {
+        const redirectTo = window.location.protocol.startsWith("http")
+          ? `${window.location.origin}${window.location.pathname}`
+          : "https://vocab-app-seven-flax.vercel.app/";
+
+        const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+          redirectTo,
+        });
+
+        if (error) {
+          showAuthMessage(`寄送失敗：${error.message}`, "error");
+          return;
+        }
+
+        showAuthMessage(
+          "已寄出重設密碼電郵！請到信箱（含垃圾郵件匣）點擊連結，頁面會自動開啟「設定新密碼」視窗。",
+          "success"
+        );
+      } finally {
+        dom.btnAuthSubmit.disabled = false;
+      }
+      return;
+    }
+
     if (!email || password.length < 6) {
       showAuthMessage("請輸入有效電郵及最少 6 個字元的密碼。", "error");
       return;
@@ -1916,6 +1992,19 @@
 
         if (error) {
           showAuthMessage(`建立帳戶失敗：${error.message}`, "error");
+          return;
+        }
+
+        // Supabase returns an empty identities array when the email is already registered & confirmed
+        if (
+          data.user &&
+          Array.isArray(data.user.identities) &&
+          data.user.identities.length === 0
+        ) {
+          showAuthMessage(
+            "此電郵已經註冊並完成驗證，不會重複寄送驗證信。請切換到「登入」使用原有密碼登入。",
+            "error"
+          );
           return;
         }
 
@@ -1956,11 +2045,60 @@
     }
   }
 
+  async function handleUpdatePassword(e) {
+    e.preventDefault();
+    if (!supabaseClient) return;
+
+    const newPassword = dom.inputNewPassword.value;
+    const confirmPassword = dom.inputConfirmPassword.value;
+
+    if (newPassword.length < 6) {
+      showAuthMessage("新密碼最少需要 6 個字元。", "error", dom.authRecoveryMessage);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showAuthMessage("兩次輸入的新密碼不一致，請重新確認。", "error", dom.authRecoveryMessage);
+      return;
+    }
+
+    dom.btnUpdatePassword.disabled = true;
+    dom.authRecoveryMessage.hidden = true;
+
+    try {
+      const { data, error } = await supabaseClient.auth.updateUser({
+        password: newPassword,
+      });
+
+      if (error) {
+        showAuthMessage(`更新密碼失敗：${error.message}`, "error", dom.authRecoveryMessage);
+        return;
+      }
+
+      state.auth.inRecovery = false;
+      if (data && data.user) {
+        state.auth.user = data.user;
+        await pullStateFromCloud(data.user);
+      }
+
+      // Clean recovery tokens from URL hash
+      if (window.location.hash && window.location.hash.includes("type=recovery")) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      }
+
+      renderAuthUI();
+      closeAuthModal();
+      showToast("密碼已更新並成功登入！");
+    } finally {
+      dom.btnUpdatePassword.disabled = false;
+    }
+  }
+
   async function handleSignOut() {
     if (!supabaseClient) return;
     await supabaseClient.auth.signOut();
     state.auth.user = null;
     state.auth.displayName = "";
+    state.auth.inRecovery = false;
     state.auth.syncStatus = "offline";
     state.auth.lastSyncedAt = null;
     renderAuthUI();
@@ -1974,28 +2112,41 @@
       return;
     }
 
+    const hashHasRecovery = window.location.hash.includes("type=recovery");
+
+    supabaseClient.auth.onAuthStateChange((event, session) => {
+      const nextUser = session && session.user ? session.user : null;
+
+      if (event === "PASSWORD_RECOVERY") {
+        state.auth.user = nextUser;
+        openRecoveryModal();
+        return;
+      }
+
+      const prevId = state.auth.user ? state.auth.user.id : null;
+      const nextId = nextUser ? nextUser.id : null;
+
+      state.auth.user = nextUser;
+      if (nextUser && nextId !== prevId && !state.auth.inRecovery) {
+        pullStateFromCloud(nextUser);
+      } else if (!nextUser) {
+        state.auth.displayName = "";
+        state.auth.inRecovery = false;
+        state.auth.syncStatus = "offline";
+        renderAuthUI();
+      }
+    });
+
     const { data } = await supabaseClient.auth.getSession();
-    if (data && data.session && data.session.user) {
+    if (hashHasRecovery && data && data.session && data.session.user) {
+      state.auth.user = data.session.user;
+      openRecoveryModal();
+    } else if (data && data.session && data.session.user) {
       state.auth.user = data.session.user;
       await pullStateFromCloud(data.session.user);
     } else {
       renderAuthUI();
     }
-
-    supabaseClient.auth.onAuthStateChange((_event, session) => {
-      const nextUser = session && session.user ? session.user : null;
-      const prevId = state.auth.user ? state.auth.user.id : null;
-      const nextId = nextUser ? nextUser.id : null;
-
-      state.auth.user = nextUser;
-      if (nextUser && nextId !== prevId) {
-        pullStateFromCloud(nextUser);
-      } else if (!nextUser) {
-        state.auth.displayName = "";
-        state.auth.syncStatus = "offline";
-        renderAuthUI();
-      }
-    });
   }
 
   // =========================================================================
@@ -2270,7 +2421,10 @@
     });
     dom.btnAuthModeSignIn.addEventListener("click", () => setAuthMode("signin"));
     dom.btnAuthModeSignUp.addEventListener("click", () => setAuthMode("signup"));
+    dom.btnForgotPassword.addEventListener("click", () => setAuthMode("reset"));
+    dom.btnBackToSignIn.addEventListener("click", () => setAuthMode("signin"));
     dom.authForm.addEventListener("submit", handleAuthSubmit);
+    dom.authRecoveryView.addEventListener("submit", handleUpdatePassword);
     dom.btnSyncNow.addEventListener("click", async () => {
       const ok = await pushStateToCloud();
       showToast(ok ? "已同步到雲端" : "同步失敗，請稍後再試");
