@@ -454,6 +454,16 @@
     state.customOrder = [...missing, ...cleaned];
   }
 
+  const SINGLE_WORD_FILTER = "__single__";
+
+  function matchesPosFilter(word, posFilter) {
+    if (posFilter === "all") return true;
+    if (posFilter === SINGLE_WORD_FILTER) {
+      return (word.wordType || "單字") === "單字";
+    }
+    return word.pos === posFilter;
+  }
+
   function getFilteredWords() {
     const { search, status, sort, topic, pos } = state.filters;
     const q = search.trim().toLowerCase();
@@ -465,7 +475,7 @@
       if (status === "wrong" && (w.wrongCount || 0) === 0) return false;
       if (status === "pinned" && !pinnedSet.has(w.id)) return false;
       if (topic !== "all" && w.topic !== topic) return false;
-      if (pos !== "all" && w.pos !== pos) return false;
+      if (!matchesPosFilter(w, pos)) return false;
 
       if (q) {
         const haystack = [
@@ -562,11 +572,18 @@
       .map((t) => `<option value="${escapeHtml(t)}"></option>`)
       .join("");
 
-    // Render POS pills
+    // Render POS pills (including 單字 aggregate option)
+    const singleWordCount = state.words.filter(
+      (w) => (w.wordType || "單字") === "單字"
+    ).length;
+
     const posHtml = [
       `<button type="button" class="filter-pill ${
         state.filters.pos === "all" ? "is-active" : ""
       }" data-pos="all">全部詞性</button>`,
+      `<button type="button" class="filter-pill ${
+        state.filters.pos === SINGLE_WORD_FILTER ? "is-active" : ""
+      }" data-pos="${SINGLE_WORD_FILTER}"><span>單字</span><span class="pill-count">${singleWordCount}</span></button>`,
       ...Array.from(posCounts.entries()).map(
         ([pos, count]) =>
           `<button type="button" class="filter-pill ${
@@ -625,15 +642,19 @@
     // Count matching words per topic (respecting activePos, excludeMastered & typing exclusion)
     const topicCounts = new Map(allTopics.map((t) => [t, 0]));
     const posCounts = new Map(allPos.map((p) => [p, 0]));
+    let singleCount = 0;
 
     for (const w of state.words) {
       if (excludeMastered && w.mastered) continue;
       if (isTypingMode && isExcludedInTyping(w)) continue;
-      if (activePos === "all" || w.pos === activePos) {
+      if (matchesPosFilter(w, activePos)) {
         topicCounts.set(w.topic, (topicCounts.get(w.topic) || 0) + 1);
       }
       if (activeTopic === "all" || w.topic === activeTopic) {
         posCounts.set(w.pos, (posCounts.get(w.pos) || 0) + 1);
+        if ((w.wordType || "單字") === "單字") {
+          singleCount += 1;
+        }
       }
     }
 
@@ -655,6 +676,9 @@
       `<button type="button" class="filter-pill ${
         activePos === "all" ? "is-active" : ""
       }" data-quiz-pos="all">全部詞性</button>`,
+      `<button type="button" class="filter-pill ${
+        activePos === SINGLE_WORD_FILTER ? "is-active" : ""
+      }" data-quiz-pos="${SINGLE_WORD_FILTER}"><span>單字</span><span class="pill-count">${singleCount}</span></button>`,
       ...allPos.map((p) => {
         const disabledInTyping = isTypingMode && TYPING_EXCLUDED_POS.has(p);
         const count = disabledInTyping ? 0 : posCounts.get(p) || 0;
@@ -850,7 +874,7 @@
       if (excludeMastered && w.mastered) return false;
       if (isTypingMode && isExcludedInTyping(w)) return false;
       if (topic !== "all" && w.topic !== topic) return false;
-      if (pos !== "all" && w.pos !== pos) return false;
+      if (!matchesPosFilter(w, pos)) return false;
       return true;
     });
   }
@@ -860,7 +884,7 @@
     const { topic, pos, excludeMastered } = state.quiz.filters;
     const parts = [];
     if (topic !== "all") parts.push(topic);
-    if (pos !== "all") parts.push(pos);
+    if (pos !== "all") parts.push(pos === SINGLE_WORD_FILTER ? "單字" : pos);
     if (excludeMastered) parts.push("未掌握");
     const scopeName = parts.length > 0 ? parts.join(" · ") : "全部詞彙";
     dom.quizPoolLabel.textContent = `範圍：${scopeName} (${pool.length})`;
