@@ -64,6 +64,7 @@
         topic: "all",
         pos: "all",
         excludeMastered: false,
+        prioritizeReview: true,
       },
       filtersOpen: false,
     },
@@ -100,6 +101,7 @@
       accent: state.accent,
       autoMaster: state.autoMaster,
       excludeMastered: state.quiz.filters.excludeMastered,
+      prioritizeReview: state.quiz.filters.prioritizeReview,
       sort: state.filters.sort,
       pinnedIds: state.pinnedIds,
       customOrder: state.customOrder,
@@ -138,6 +140,9 @@
     }
     if (saved && typeof saved.excludeMastered === "boolean") {
       state.quiz.filters.excludeMastered = saved.excludeMastered;
+    }
+    if (saved && typeof saved.prioritizeReview === "boolean") {
+      state.quiz.filters.prioritizeReview = saved.prioritizeReview;
     }
     const validSorts = ["newest", "review", "az", "za", "shuffle", "custom"];
     if (saved && validSorts.includes(saved.sort)) {
@@ -263,6 +268,7 @@
     quizFilterChevron: document.getElementById("quiz-filter-chevron"),
     quizFilterPanel: document.getElementById("quiz-filter-panel"),
     toggleExcludeMastered: document.getElementById("toggle-exclude-mastered"),
+    togglePrioritizeReview: document.getElementById("toggle-prioritize-review"),
     quizTopicPills: document.getElementById("quiz-topic-pills"),
     quizPosPills: document.getElementById("quiz-pos-pills"),
     quizPoolLabel: document.getElementById("quiz-pool-label"),
@@ -702,9 +708,17 @@
   }
 
   function renderQuizFilterPills() {
-    const { topic: activeTopic, pos: activePos, excludeMastered } = state.quiz.filters;
+    const {
+      topic: activeTopic,
+      pos: activePos,
+      excludeMastered,
+      prioritizeReview,
+    } = state.quiz.filters;
     const isTypingMode = state.quiz.mode === "typing";
     dom.toggleExcludeMastered.checked = excludeMastered;
+    if (dom.togglePrioritizeReview) {
+      dom.togglePrioritizeReview.checked = prioritizeReview;
+    }
 
     // Collect canonical ordered keys from all words
     const allTopics = [];
@@ -965,36 +979,120 @@
 
   function updateQuizPoolLabel() {
     const pool = getQuizPool();
-    const { topic, pos, excludeMastered } = state.quiz.filters;
+    const { topic, pos, excludeMastered, prioritizeReview } = state.quiz.filters;
     const parts = [];
     if (topic !== "all") parts.push(topic);
     if (pos !== "all") parts.push(pos === SINGLE_WORD_FILTER ? "單字" : pos);
     if (excludeMastered) parts.push("未掌握");
     const scopeName = parts.length > 0 ? parts.join(" · ") : "全部詞彙";
-    dom.quizPoolLabel.textContent = `範圍：${scopeName} (${pool.length})`;
+    const reviewCount = pool.filter((w) => !w.mastered && (w.wrongCount || 0) > 0).length;
+    const boostSuffix =
+      prioritizeReview && reviewCount > 0 ? ` · 加強複習 ${reviewCount}` : "";
+    dom.quizPoolLabel.textContent = `範圍：${scopeName} (${pool.length})${boostSuffix}`;
     dom.quizSessionScore.textContent = `本次測驗：${state.quiz.sessionCorrect} / ${state.quiz.sessionTotal}`;
   }
 
-  function pickWeightedWord(pool) {
-    const recentSet = new Set(state.quiz.recentIds);
-    const candidates = pool.filter((w) => !recentSet.has(w.id));
-    const source = candidates.length > 0 ? candidates : pool;
-
-    // Weight unmastered and previously wrong words higher
-    const weights = source.map((w) => {
-      let weight = w.mastered ? 1 : 4;
-      if ((w.wrongCount || 0) > (w.correctCount || 0)) weight += 4;
-      if ((w.freq || 1) >= 2) weight += 1;
-      return weight;
-    });
-
+  function weightedSample(items, weightFn) {
+    const weights = items.map((w) => Math.max(0.1, weightFn(w)));
     const totalWeight = weights.reduce((sum, x) => sum + x, 0);
     let r = Math.random() * totalWeight;
-    for (let i = 0; i < source.length; i++) {
+    for (let i = 0; i < items.length; i++) {
       r -= weights[i];
-      if (r <= 0) return source[i];
+      if (r <= 0) return items[i];
     }
-    return source[source.length - 1];
+    return items[items.length - 1];
+  }
+
+  function pickWeightedWord(pool) {
+    if (pool.length <= 1) return pool[0];
+
+    const pinnedSet = new Set(state.pinnedIds);
+    const { prioritizeReview } = state.quiz.filters;
+
+    // Standard balanced mode when review boost is OFF
+    if (!prioritizeReview) {
+      const recentSet = new Set(state.quiz.recentIds);
+      const candidates = pool.filter((w) => !recentSet.has(w.id));
+      const source = candidates.length > 0 ? candidates : pool;
+      return weightedSample(source, (w) => {
+        let weight = w.mastered ? 1 : 4;
+        if (!w.mastered && (w.wrongCount || 0) > (w.correctCount || 0)) weight += 2;
+        if ((w.freq || 1) >= 2) weight += 1;
+        return weight;
+      });
+    }
+
+    // Stratified Adaptive Review Boost (matches 字庫 -> 最需複習 tiers)
+    // Bucket A: unmastered & previously missed (strictly excludes 已掌握)
+    // Bucket B: unmastered & never missed yet (partially learned + unseen)
+    // Bucket C: mastered (empty when 只測未掌握詞彙 is ON)
+    const bucketAAll = pool.filter((w) => !w.mastered && (w.wrongCount || 0) > 0);
+    const bucketBAll = pool.filter((w) => !w.mastered && (w.wrongCount || 0) === 0);
+    const bucketCAll = pool.filter((w) => w.mastered);
+
+    // Anti-repetition cooldown: never repeat the immediately preceding word when alternatives exist
+    const lastId = state.quiz.recentIds[state.quiz.recentIds.length - 1];
+    const recentSet = new Set(state.quiz.recentIds);
+
+    // For Bucket A (weak words), use a shorter adaptive cooldown so weak words resurface smoothly without back-to-back repeats
+    const cooldownA = Math.min(4, Math.max(1, bucketAAll.length - 1));
+    const recentASet = new Set(state.quiz.recentIds.slice(-cooldownA));
+    let bucketA = bucketAAll.filter((w) => !recentASet.has(w.id));
+    if (bucketA.length === 0 && bucketAAll.length > 0) {
+      bucketA = bucketAAll.filter((w) => w.id !== lastId);
+    }
+
+    let bucketB = bucketBAll.filter((w) => !recentSet.has(w.id));
+    if (bucketB.length === 0 && bucketBAll.length > 0) {
+      bucketB = bucketBAll.filter((w) => w.id !== lastId);
+    }
+
+    let bucketC = bucketCAll.filter((w) => !recentSet.has(w.id));
+    if (bucketC.length === 0 && bucketCAll.length > 0) {
+      bucketC = bucketCAll.filter((w) => w.id !== lastId);
+    }
+
+    const hasOther = bucketB.length > 0 || bucketC.length > 0;
+    const now = Date.now();
+
+    // Target share for Bucket A scales smoothly from 32% (n=1) up to 65% (n>=10)
+    if (bucketA.length > 0) {
+      const reviewShare = hasOther
+        ? Math.min(0.65, 0.28 + 0.04 * Math.min(bucketAAll.length, 9))
+        : 1.0;
+
+      if (Math.random() < reviewShare) {
+        return weightedSample(bucketA, (w) => {
+          const wrongs = w.wrongCount || 0;
+          const corrects = w.correctCount || 0;
+          const total = wrongs + corrects;
+          const acc = total > 0 ? corrects / total : 0;
+          const ageMs = w.lastWrongAt ? Math.max(0, now - w.lastWrongAt) : Infinity;
+          const recencyBonus =
+            ageMs <= 86400000 ? 3 : ageMs <= 7 * 86400000 ? 1.5 : 0;
+          const pinBonus = pinnedSet.has(w.id) ? 2 : 0;
+          return 4 + wrongs * 3 + (1 - acc) * 6 + recencyBonus + pinBonus;
+        });
+      }
+    }
+
+    // Otherwise draw from Bucket B (92% share) vs Bucket C (8% maintenance share when included)
+    if (bucketB.length > 0 && (bucketC.length === 0 || Math.random() < 0.92)) {
+      return weightedSample(bucketB, (w) => {
+        const corrects = w.correctCount || 0;
+        let weight = corrects > 0 ? 6 : 4; // prioritize words already 1–2 hits away from mastery
+        if (pinnedSet.has(w.id)) weight += 2;
+        if ((w.freq || 1) >= 2) weight += 1;
+        return weight;
+      });
+    }
+
+    if (bucketC.length > 0) {
+      return weightedSample(bucketC, () => 1);
+    }
+
+    const fallback = pool.filter((w) => w.id !== lastId);
+    return fallback.length > 0 ? fallback[0] : pool[0];
   }
 
   function shuffleArray(arr) {
@@ -2992,6 +3090,17 @@
       saveState();
       renderQuizFilterPills();
       loadNextQuizQuestion();
+    });
+
+    dom.togglePrioritizeReview.addEventListener("change", (e) => {
+      state.quiz.filters.prioritizeReview = e.target.checked;
+      saveState();
+      updateQuizPoolLabel();
+      showToast(
+        state.quiz.filters.prioritizeReview
+          ? "已開啟：加強「最需複習」出題比例"
+          : "已關閉：恢復一般均衡出題"
+      );
     });
 
     dom.quizTopicPills.addEventListener("click", (e) => {
