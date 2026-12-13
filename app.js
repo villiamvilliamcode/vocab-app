@@ -277,6 +277,7 @@
     btnTypingHint: document.getElementById("btn-typing-hint"),
     btnTypingSubmit: document.getElementById("btn-typing-submit"),
     quizFeedback: document.getElementById("quiz-feedback"),
+    quizNextDock: document.getElementById("quiz-next-dock"),
     btnQuizNext: document.getElementById("btn-quiz-next"),
 
     // Settings Modal
@@ -1225,6 +1226,9 @@
     state.quiz.justAutoMastered = false;
 
     renderQuiz();
+    if (dom.tabQuiz && dom.tabQuiz.checked) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
   }
 
   function renderQuiz() {
@@ -1353,12 +1357,28 @@
 
       dom.quizFeedback.classList.toggle("is-wrong", !isCorrect);
       dom.quizFeedback.innerHTML = `
-        <div>
+        <div class="quiz-feedback-top">
           <span class="quiz-feedback-lead">${
             isCorrect
-              ? `答啱！${escapeHtml(currentWord.term)} — `
-              : `答錯了！正確答案是 ${escapeHtml(currentWord.term)}。`
+              ? `答啱！${escapeHtml(currentWord.term)}`
+              : `答錯！答案：${escapeHtml(currentWord.term)}`
           }</span>
+          <div class="quiz-feedback-actions">
+            <button type="button" class="btn-feedback-mini" data-feedback-action="speak">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              </svg>
+              <span>發音</span>
+            </button>
+            <button type="button" class="btn-feedback-mini ${
+              currentWord.mastered ? "is-mastered" : ""
+            }" data-feedback-action="toggle-mastery">
+              <span>${currentWord.mastered ? "已掌握 ✓" : "標記掌握"}</span>
+            </button>
+          </div>
+        </div>
+        <div class="quiz-feedback-body">
           ${zhSummary ? `<span>${escapeHtml(zhSummary)}</span>` : ""}
           ${
             detailSentence
@@ -1368,25 +1388,13 @@
           ${tipNote ? `<span>${escapeHtml(tipNote)}</span>` : ""}
           ${autoMasterNote}
         </div>
-        <div class="quiz-feedback-actions">
-          <button type="button" class="btn-feedback-mini" data-feedback-action="speak">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            </svg>
-            <span>聽發音</span>
-          </button>
-          <button type="button" class="btn-feedback-mini ${
-            currentWord.mastered ? "is-mastered" : ""
-          }" data-feedback-action="toggle-mastery">
-            <span>${currentWord.mastered ? "已掌握 ✓" : "標記已掌握"}</span>
-          </button>
-        </div>
       `;
       dom.quizFeedback.hidden = false;
+      dom.quizNextDock.hidden = false;
       dom.btnQuizNext.hidden = false;
     } else {
       dom.quizFeedback.hidden = true;
+      dom.quizNextDock.hidden = true;
       dom.btnQuizNext.hidden = true;
     }
   }

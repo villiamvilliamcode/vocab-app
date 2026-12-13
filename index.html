@@ -315,9 +315,11 @@
 
       <!-- Question Card -->
       <article class="quiz-prompt-card">
-        <div id="quiz-badges" class="vocab-badges"></div>
+        <div class="quiz-prompt-top">
+          <div id="quiz-badges" class="vocab-badges"></div>
+          <p id="quiz-prompt-hint" class="quiz-prompt-hint">邊個英文詞彙是這個意思？</p>
+        </div>
         <h2 id="quiz-prompt-word" class="quiz-prompt-word">載入測驗中...</h2>
-        <p id="quiz-prompt-hint" class="quiz-prompt-hint">邊個英文詞彙是這個意思？</p>
       </article>
 
       <!-- Multiple Choice Options (MCQ & Cloze modes) -->
@@ -344,8 +346,10 @@
       <!-- Feedback Box -->
       <div id="quiz-feedback" class="quiz-feedback" role="status" hidden></div>
 
-      <!-- Next Question Button -->
-      <button id="btn-quiz-next" type="button" class="btn btn-primary btn-full btn-quiz-next" hidden>下一題</button>
+      <!-- Docked Next Question Bar (Always visible above bottom tabs when answered) -->
+      <div id="quiz-next-dock" class="quiz-next-dock" hidden>
+        <button id="btn-quiz-next" type="button" class="btn btn-primary btn-full btn-quiz-next" hidden>下一題</button>
+      </div>
     </section>
   </main>
 
