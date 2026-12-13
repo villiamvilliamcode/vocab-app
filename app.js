@@ -1088,12 +1088,20 @@
             }
           }
 
+          const distractorMeaningHtml =
+            answered && opt.id !== currentWord.id && opt.meaningZh
+              ? `<span class="option-meaning-zh">${escapeHtml(opt.meaningZh)}</span>`
+              : "";
+
           return `
             <button type="button" class="quiz-option ${extraClass}" data-option-id="${escapeHtml(
             opt.id
           )}" ${answered ? "disabled" : ""}>
               <span class="option-letter">${letters[idx]}</span>
-              <span class="option-text">${escapeHtml(opt.term)}</span>
+              <span class="option-body">
+                <span class="option-text">${escapeHtml(opt.term)}</span>
+                ${distractorMeaningHtml}
+              </span>
               ${trailingIcon}
             </button>
           `;
