@@ -35,6 +35,7 @@
     },
     pinnedIds: [],
     customOrder: [],
+    overridesById: {},
     shuffleRank: new Map(),
     visibleLimit: PAGE_SIZE,
     expandedIds: new Set(),
@@ -100,6 +101,7 @@
       sort: state.filters.sort,
       pinnedIds: state.pinnedIds,
       customOrder: state.customOrder,
+      overridesById: state.overridesById,
       dailyStats: state.dailyStats,
       progressById,
       customWords,
@@ -145,6 +147,10 @@
     state.customOrder = Array.isArray(saved && saved.customOrder)
       ? saved.customOrder.filter((id) => typeof id === "string")
       : [];
+    state.overridesById =
+      saved && saved.overridesById && typeof saved.overridesById === "object"
+        ? saved.overridesById
+        : {};
     const todayStr = new Date().toISOString().slice(0, 10);
     if (saved && saved.dailyStats && saved.dailyStats.date === todayStr) {
       state.dailyStats = { date: todayStr, count: saved.dailyStats.count || 0 };
@@ -159,8 +165,12 @@
 
     const hydratedBase = baseData.map((item) => {
       const p = progressMap[item.id] || {};
+      const o = state.overridesById[item.id] || {};
       return {
         ...item,
+        ...o,
+        id: item.id,
+        isCustom: false,
         mastered: !!p.mastered,
         correctCount: p.correctCount || 0,
         wrongCount: p.wrongCount || 0,
@@ -234,6 +244,7 @@
     addForm: document.getElementById("add-word-form"),
     inputTerm: document.getElementById("input-term"),
     btnLookupDict: document.getElementById("btn-lookup-dict"),
+    duplicateWarningBox: document.getElementById("duplicate-warning-box"),
     inputIpa: document.getElementById("input-ipa"),
     inputMeaningZh: document.getElementById("input-meaning-zh"),
     inputMeaningEn: document.getElementById("input-meaning-en"),
@@ -244,6 +255,7 @@
     inputTip: document.getElementById("input-tip"),
     inputBatchPaste: document.getElementById("input-batch-paste"),
     btnBatchImport: document.getElementById("btn-batch-import"),
+    batchSummaryBox: document.getElementById("batch-summary-box"),
 
     // Quiz
     quizModeBar: document.getElementById("quiz-mode-bar"),
@@ -1629,6 +1641,116 @@
     };
   }
 
+  function normalizeTermKey(term) {
+    return String(term || "")
+      .replace(/\s*\([^)]*\)/g, "")
+      .toLowerCase()
+      .replace(/[’']/g, "'")
+      .replace(/[-–—]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function findExistingWord(term) {
+    const key = normalizeTermKey(term);
+    if (!key) return null;
+    return state.words.find((w) => normalizeTermKey(w.term) === key) || null;
+  }
+
+  function renderDuplicateWarning(existingWord) {
+    if (!existingWord) {
+      dom.duplicateWarningBox.hidden = true;
+      dom.duplicateWarningBox.innerHTML = "";
+      delete dom.duplicateWarningBox.dataset.existingId;
+      return;
+    }
+
+    dom.duplicateWarningBox.dataset.existingId = existingWord.id;
+    const statusText = existingWord.mastered ? "已掌握" : "學習中";
+    dom.duplicateWarningBox.innerHTML = `
+      <span class="duplicate-warning-title">「${escapeHtml(existingWord.term)}」已經在字庫內</span>
+      <span>${escapeHtml(existingWord.meaningZh || "")}</span>
+      <span class="duplicate-warning-meta">${escapeHtml(existingWord.topic)} · ${escapeHtml(
+      existingWord.pos
+    )} · ${statusText}（Quiz 答啱 ${existingWord.correctCount || 0} · 答錯 ${
+      existingWord.wrongCount || 0
+    }）</span>
+      <div class="duplicate-actions">
+        <button type="button" class="btn-dup-action btn-dup-view" data-dup-action="view">在字庫中查看</button>
+        <button type="button" class="btn-dup-action btn-dup-update" data-dup-action="update">更新現有詞彙</button>
+      </div>
+    `;
+    dom.duplicateWarningBox.hidden = false;
+  }
+
+  function jumpToExistingWord(word) {
+    state.filters.status = "all";
+    state.filters.topic = "all";
+    state.filters.pos = "all";
+    state.filters.search = word.term.replace(/\s*\([^)]*\)/g, "").trim();
+    state.visibleLimit = PAGE_SIZE;
+    state.expandedIds.add(word.id);
+
+    dom.searchInput.value = state.filters.search;
+    renderFilterPills();
+    renderLibrary();
+    switchTab("library");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function applyFormUpdateToExisting(existingWord) {
+    const newIpa = dom.inputIpa.value.trim();
+    const newMeaningZh = dom.inputMeaningZh.value.trim();
+    const newMeaningEn = dom.inputMeaningEn.value.trim();
+    const newTopic = dom.inputTopic.value.trim();
+    const newPos = dom.inputPos.value.trim();
+    const newExampleEn = dom.inputExampleEn.value.trim();
+    const newExampleZh = dom.addForm.dataset.aiExampleZh || "";
+    const newTip = dom.inputTip.value.trim();
+
+    if (newIpa) existingWord.ipa = newIpa;
+    if (newMeaningZh) existingWord.meaningZh = newMeaningZh;
+    if (newMeaningEn) existingWord.meaningEn = newMeaningEn;
+    if (newTopic) {
+      existingWord.topic = newTopic;
+      existingWord.topicEn = newTopic;
+    }
+    if (newPos) {
+      existingWord.pos = newPos;
+      existingWord.wordType =
+        existingWord.term.includes(" ") || newPos.includes("片語") ? "片語" : "單字";
+    }
+    if (newExampleEn) existingWord.exampleEn = newExampleEn;
+    if (newExampleZh) existingWord.exampleZh = newExampleZh;
+    if (newTip) existingWord.tip = newTip;
+
+    if (!existingWord.isCustom) {
+      state.overridesById[existingWord.id] = {
+        ipa: existingWord.ipa,
+        meaningZh: existingWord.meaningZh,
+        meaningEn: existingWord.meaningEn,
+        topic: existingWord.topic,
+        topicEn: existingWord.topicEn,
+        pos: existingWord.pos,
+        wordType: existingWord.wordType,
+        exampleEn: existingWord.exampleEn,
+        exampleZh: existingWord.exampleZh,
+        tip: existingWord.tip,
+      };
+    }
+
+    saveState();
+    renderHero();
+    renderFilterPills();
+    renderLibrary();
+
+    dom.addForm.reset();
+    delete dom.addForm.dataset.aiExampleZh;
+    renderDuplicateWarning(null);
+    jumpToExistingWord(existingWord);
+    showToast(`已更新「${existingWord.term}」（已保留原有學習進度）`);
+  }
+
   async function lookupEnglishDictionary(termInput) {
     const cleanWord = termInput.trim().replace(/\s*\([^)]*\)/g, "");
     if (!cleanWord) {
@@ -1657,7 +1779,12 @@
       if (meta.tip) dom.inputTip.value = meta.tip;
       dom.addForm.dataset.aiExampleZh = meta.exampleZh || "";
 
-      if (meta.corrected) {
+      const existing = findExistingWord(meta.cleanWord);
+      renderDuplicateWarning(existing);
+
+      if (existing) {
+        showToast(`「${existing.term}」已在字庫內，可選擇查看或更新現有詞彙`);
+      } else if (meta.corrected) {
         showToast(`已自動修正為「${meta.cleanWord}」並生成釋義與例句（${meta.topic}）`);
       } else if (meta.meaningZh) {
         showToast(`已自動填入「${meta.cleanWord}」（分類：${meta.topic}）`);
@@ -1737,6 +1864,14 @@
       return;
     }
 
+    // Check duplicate before calling AI
+    const preExisting = findExistingWord(term);
+    if (preExisting) {
+      renderDuplicateWarning(preExisting);
+      showToast(`「${preExisting.term}」已經在字庫內，請選擇查看或更新現有詞彙`);
+      return;
+    }
+
     const submitBtn = dom.addForm.querySelector('button[type="submit"]');
     let ipa = dom.inputIpa.value.trim();
     let pos = dom.inputPos.value.trim();
@@ -1759,6 +1894,7 @@
         if (meta.corrected && meta.cleanWord) {
           term = meta.cleanWord;
           wasCorrected = true;
+          dom.inputTerm.value = term;
         }
         if (!ipa) ipa = meta.ipa;
         if (!pos) pos = meta.posZh;
@@ -1769,6 +1905,21 @@
         }
         if (!tip) tip = meta.tip;
         if (!topic) topic = meta.topic;
+
+        // Re-check duplicate after AI typo correction (e.g. Advocado -> Avocado)
+        const postExisting = findExistingWord(term);
+        if (postExisting) {
+          if (ipa) dom.inputIpa.value = ipa;
+          if (pos) dom.inputPos.value = pos;
+          if (meaningEn) dom.inputMeaningEn.value = meaningEn;
+          if (exampleEn) dom.inputExampleEn.value = exampleEn;
+          if (tip) dom.inputTip.value = tip;
+          if (topic) dom.inputTopic.value = topic;
+          dom.addForm.dataset.aiExampleZh = exampleZh || "";
+          renderDuplicateWarning(postExisting);
+          showToast(`修正後的「${postExisting.term}」已在字庫內，可選擇查看或更新`);
+          return;
+        }
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
@@ -1818,6 +1969,7 @@
 
     dom.addForm.reset();
     delete dom.addForm.dataset.aiExampleZh;
+    renderDuplicateWarning(null);
     dom.uploadPreviewWrap.hidden = true;
     dom.photoInput.value = "";
 
@@ -1827,6 +1979,36 @@
         ? `已自動修正為「${term}」並加入字庫`
         : `已加入「${term}」到字庫`
     );
+  }
+
+  function renderBatchSummary(addedTerms, skippedExisting, skippedInBatch) {
+    const lines = [];
+    if (addedTerms.length > 0) {
+      lines.push(
+        `<span class="batch-summary-added">✓ 已新增 ${addedTerms.length} 個詞彙：${escapeHtml(
+          addedTerms.join(", ")
+        )}</span>`
+      );
+    } else {
+      lines.push(`<span class="batch-summary-skipped">未新增任何詞彙（全部均已存在於字庫或重複）</span>`);
+    }
+    if (skippedExisting.length > 0) {
+      lines.push(
+        `<span class="batch-summary-skipped">• 已略過 ${skippedExisting.length} 個字庫已有詞彙：${escapeHtml(
+          skippedExisting.join(", ")
+        )}</span>`
+      );
+    }
+    if (skippedInBatch.length > 0) {
+      lines.push(
+        `<span class="batch-summary-skipped">• 已略過 ${skippedInBatch.length} 個批次內重複詞彙：${escapeHtml(
+          skippedInBatch.join(", ")
+        )}</span>`
+      );
+    }
+
+    dom.batchSummaryBox.innerHTML = lines.join("");
+    dom.batchSummaryBox.hidden = false;
   }
 
   async function handleBatchImport() {
@@ -1839,32 +2021,86 @@
     const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (lines.length === 0) return;
 
+    dom.batchSummaryBox.hidden = true;
+
+    // Pass 1: Parse & deduplicate within the same pasted batch (prefer lines with custom Chinese meaning)
+    const uniqueBatchMap = new Map();
+    const skippedInBatch = [];
+
+    for (const line of lines) {
+      const sepMatch = line.match(/^(.+?)\s*(?:—|–|-|:|：|\t)\s*(.+)$/);
+      const term = sepMatch
+        ? sepMatch[1].trim()
+        : line.replace(/^[-•*\d.)\s]+/, "").trim();
+      const customZh = sepMatch ? sepMatch[2].trim() : "";
+      const key = normalizeTermKey(term);
+      if (!key) continue;
+
+      if (uniqueBatchMap.has(key)) {
+        const prev = uniqueBatchMap.get(key);
+        if (!prev.customZh && customZh) {
+          uniqueBatchMap.set(key, { term, customZh, key });
+        }
+        skippedInBatch.push(term);
+      } else {
+        uniqueBatchMap.set(key, { term, customZh, key });
+      }
+    }
+
+    // Pass 2: Pre-AI check against existing database (saves API calls!)
+    const toEnrich = [];
+    const skippedExisting = [];
+    const existingKeys = new Set(state.words.map((w) => normalizeTermKey(w.term)));
+
+    for (const item of uniqueBatchMap.values()) {
+      if (existingKeys.has(item.key)) {
+        skippedExisting.push(item.term);
+      } else {
+        toEnrich.push(item);
+      }
+    }
+
+    if (toEnrich.length === 0) {
+      renderBatchSummary([], skippedExisting, skippedInBatch);
+      showToast("所有貼上的詞彙均已存在於字庫內");
+      return;
+    }
+
     dom.btnBatchImport.disabled = true;
     const added = [];
+    const addedKeys = new Set();
 
     try {
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        dom.btnBatchImport.textContent = `AI 正在查詢並生成例句 (${i + 1} / ${lines.length})...`;
+      // Pass 3: Enrich remaining words & re-check post-AI typo corrections
+      for (let i = 0; i < toEnrich.length; i++) {
+        const { term, customZh } = toEnrich[i];
+        dom.btnBatchImport.textContent = `AI 正在查詢並生成例句 (${i + 1} / ${toEnrich.length})...`;
 
-        const sepMatch = line.match(/^(.+?)\s*(?:—|–|-|:|：|\t)\s*(.+)$/);
-        let term = "";
-        let customZh = "";
-
-        if (sepMatch) {
-          term = sepMatch[1].trim();
-          customZh = sepMatch[2].trim();
-        } else {
-          term = line.replace(/^[-•*\d.)\s]+/, "").trim();
-        }
-
-        if (!term) continue;
         const meta = await fetchWordMetadata(term, customZh);
         const finalTerm = meta.cleanWord || term;
+        const finalKey = normalizeTermKey(finalTerm);
+
+        if (existingKeys.has(finalKey)) {
+          skippedExisting.push(
+            meta.corrected ? `${term} → ${finalTerm}` : finalTerm
+          );
+          continue;
+        }
+        if (addedKeys.has(finalKey)) {
+          skippedInBatch.push(
+            meta.corrected ? `${term} → ${finalTerm}` : finalTerm
+          );
+          continue;
+        }
+
+        addedKeys.add(finalKey);
         const pos = meta.posZh || (finalTerm.includes(" ") ? "片語" : "名詞");
         const meaningZh = customZh || meta.meaningZh || "（待補充中文意思）";
-        const topic = meta.topic || inferEstablishedTopic(finalTerm, meta.meaningEn, meaningZh, meta.exampleEn);
-        const isPhrase = finalTerm.includes(" ") || pos === "片語" || pos === "名詞片語";
+        const topic =
+          meta.topic ||
+          inferEstablishedTopic(finalTerm, meta.meaningEn, meaningZh, meta.exampleEn);
+        const isPhrase =
+          finalTerm.includes(" ") || pos === "片語" || pos === "名詞片語";
 
         added.push({
           id: `custom-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1889,8 +2125,11 @@
         });
       }
 
+      const addedTerms = added.map((w) => w.term);
+      renderBatchSummary(addedTerms, skippedExisting, skippedInBatch);
+
       if (added.length === 0) {
-        showToast("未找到可匯入的詞彙");
+        showToast("未新增任何詞彙（均已存在或重複）");
         return;
       }
 
@@ -1907,8 +2146,13 @@
       renderLibrary();
 
       dom.inputBatchPaste.value = "";
-      switchTab("library");
-      showToast(`已批次加入 ${added.length} 個詞彙`);
+      const totalSkipped = skippedExisting.length + skippedInBatch.length;
+      if (totalSkipped === 0) {
+        switchTab("library");
+        showToast(`已批次加入 ${added.length} 個詞彙`);
+      } else {
+        showToast(`已新增 ${added.length} 個詞彙，略過 ${totalSkipped} 個重複`);
+      }
     } finally {
       dom.btnBatchImport.disabled = false;
       dom.btnBatchImport.textContent = "批次加入字庫";
@@ -2678,8 +2922,24 @@
       }
     });
 
-    // Add Word form, dictionary lookup, batch import & photo OCR
+    // Add Word form, live duplicate check, dictionary lookup, batch import & photo OCR
     dom.addForm.addEventListener("submit", handleAddWordSubmit);
+    dom.inputTerm.addEventListener("input", () => {
+      const existing = findExistingWord(dom.inputTerm.value);
+      renderDuplicateWarning(existing);
+    });
+    dom.duplicateWarningBox.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-dup-action]");
+      if (!btn) return;
+      const existingId = dom.duplicateWarningBox.dataset.existingId;
+      const existingWord = state.words.find((w) => w.id === existingId);
+      if (!existingWord) return;
+      if (btn.dataset.dupAction === "view") {
+        jumpToExistingWord(existingWord);
+      } else if (btn.dataset.dupAction === "update") {
+        applyFormUpdateToExisting(existingWord);
+      }
+    });
     dom.btnLookupDict.addEventListener("click", () => {
       lookupEnglishDictionary(dom.inputTerm.value);
     });

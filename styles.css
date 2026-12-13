@@ -1366,6 +1366,89 @@ button {
   cursor: default;
 }
 
+.duplicate-warning-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(248, 213, 72, 0.08);
+  border: 1px solid rgba(248, 213, 72, 0.34);
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.duplicate-warning-title {
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.duplicate-warning-meta {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.duplicate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.btn-dup-action {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.btn-dup-view {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-medium);
+  color: var(--text-primary);
+}
+
+.btn-dup-view:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn-dup-update {
+  background: var(--accent-gold);
+  color: var(--text-on-gold);
+  font-weight: 700;
+}
+
+.btn-dup-update:hover {
+  background: var(--accent-gold-hover);
+}
+
+.batch-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-medium);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.batch-summary-added {
+  color: var(--success-mint);
+  font-weight: 600;
+}
+
+.batch-summary-skipped {
+  color: var(--accent-gold);
+}
+
 /* Load More & Empty State */
 .load-more-btn {
   width: 100%;
