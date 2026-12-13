@@ -84,11 +84,12 @@
     for (const w of state.words) {
       if (w.isCustom) {
         customWords.push(w);
-      } else if (w.mastered || w.correctCount > 0 || w.wrongCount > 0) {
+      } else if (w.mastered || w.correctCount > 0 || w.wrongCount > 0 || w.lastWrongAt) {
         progressById[w.id] = {
           mastered: !!w.mastered,
           correctCount: w.correctCount || 0,
           wrongCount: w.wrongCount || 0,
+          lastWrongAt: w.lastWrongAt || 0,
         };
       }
     }
@@ -174,6 +175,7 @@
         mastered: !!p.mastered,
         correctCount: p.correctCount || 0,
         wrongCount: p.wrongCount || 0,
+        lastWrongAt: p.lastWrongAt || 0,
       };
     });
 
@@ -535,12 +537,32 @@
         return b.term.localeCompare(a.term, "en", { sensitivity: "base" });
       }
       if (sort === "review") {
-        if (a.mastered !== b.mastered) return a.mastered ? 1 : -1;
-        const aNeed = (a.wrongCount || 0) - (a.correctCount || 0);
-        const bNeed = (b.wrongCount || 0) - (b.correctCount || 0);
-        if (bNeed !== aNeed) return bNeed - aNeed;
-        if ((b.wrongCount || 0) !== (a.wrongCount || 0)) {
-          return (b.wrongCount || 0) - (a.wrongCount || 0);
+        const getReviewTier = (w) => {
+          if (w.mastered) return 3;
+          if ((w.wrongCount || 0) > 0) return 0;
+          if ((w.correctCount || 0) === 0) return 1;
+          return 2;
+        };
+        const aTier = getReviewTier(a);
+        const bTier = getReviewTier(b);
+        if (aTier !== bTier) return aTier - bTier;
+
+        if (aTier === 0) {
+          const aTotal = (a.correctCount || 0) + (a.wrongCount || 0);
+          const bTotal = (b.correctCount || 0) + (b.wrongCount || 0);
+          const aAcc = aTotal > 0 ? (a.correctCount || 0) / aTotal : 0;
+          const bAcc = bTotal > 0 ? (b.correctCount || 0) / bTotal : 0;
+          if (aAcc !== bAcc) return aAcc - bAcc; // lower accuracy first
+          if ((b.wrongCount || 0) !== (a.wrongCount || 0)) {
+            return (b.wrongCount || 0) - (a.wrongCount || 0); // more misses first
+          }
+          if ((b.lastWrongAt || 0) !== (a.lastWrongAt || 0)) {
+            return (b.lastWrongAt || 0) - (a.lastWrongAt || 0); // most recently missed first
+          }
+        } else if (aTier === 2) {
+          if ((a.correctCount || 0) !== (b.correctCount || 0)) {
+            return (a.correctCount || 0) - (b.correctCount || 0); // fewer correct answers first
+          }
         }
         return a.term.localeCompare(b.term, "en", { sensitivity: "base" });
       }
@@ -607,9 +629,22 @@
     ].join("");
     dom.posPills.innerHTML = posHtml;
 
-    // Update status & sort active states
+    // Update status pills (with live counts) & sort active states
+    const wrongCountTotal = state.words.filter((w) => (w.wrongCount || 0) > 0).length;
+    const masteredCountTotal = state.words.filter((w) => w.mastered).length;
+    const pinnedCountTotal = state.pinnedIds.length;
+    const statusLabels = {
+      all: "全部",
+      learning: "學習中",
+      mastered: `已掌握 <span class="pill-count">${masteredCountTotal}</span>`,
+      wrong: `答錯過 <span class="pill-count">${wrongCountTotal}</span>`,
+      pinned: `已置頂 <span class="pill-count">${pinnedCountTotal}</span>`,
+    };
+
     dom.statusBar.querySelectorAll("[data-status]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.status === state.filters.status);
+      const key = btn.dataset.status;
+      if (statusLabels[key]) btn.innerHTML = statusLabels[key];
+      btn.classList.toggle("is-active", key === state.filters.status);
     });
     const isAlpha = state.filters.sort === "az" || state.filters.sort === "za";
     dom.btnSortAlpha.textContent = state.filters.sort === "za" ? "Z–A" : "A–Z";
@@ -1321,7 +1356,13 @@
   }
 
   function recordQuizResult(isCorrect) {
-    const target = state.quiz.currentWord;
+    if (!state.quiz.currentWord) return;
+    // Always resolve the live word object in state.words (guards against async cloud re-hydration)
+    const target =
+      state.words.find((w) => w.id === state.quiz.currentWord.id) ||
+      state.quiz.currentWord;
+    state.quiz.currentWord = target;
+
     state.quiz.answered = true;
     state.quiz.justAutoMastered = false;
     state.quiz.sessionTotal += 1;
@@ -1342,11 +1383,12 @@
       }
     } else {
       target.wrongCount = (target.wrongCount || 0) + 1;
+      target.lastWrongAt = Date.now();
     }
 
     saveState();
     renderHero();
-    renderQuizFilterPills();
+    renderFilterPills();
     renderLibrary();
     renderQuiz();
   }
@@ -2406,10 +2448,24 @@
         // Ignore storage quota errors
       }
       initWords();
+      // Rebind active quiz references to newly hydrated word objects so answers never mutate detached copies
+      if (state.quiz.currentWord) {
+        state.quiz.currentWord =
+          state.words.find((w) => w.id === state.quiz.currentWord.id) || null;
+      }
+      if (Array.isArray(state.quiz.options) && state.quiz.options.length > 0) {
+        state.quiz.options = state.quiz.options
+          .map((opt) => state.words.find((w) => w.id === opt.id))
+          .filter(Boolean);
+      }
       renderHero();
       renderFilterPills();
       renderLibrary();
-      updateQuizPoolLabel();
+      if (state.quiz.currentWord) {
+        renderQuiz();
+      } else {
+        updateQuizPoolLabel();
+      }
       state.auth.syncStatus = "synced";
       state.auth.lastSyncedAt = new Date();
       renderAuthUI();
@@ -2675,6 +2731,13 @@
     });
 
     // Tab radio change
+    dom.tabLibrary.addEventListener("change", () => {
+      if (dom.tabLibrary.checked) {
+        renderFilterPills();
+        renderLibrary();
+      }
+    });
+
     dom.tabQuiz.addEventListener("change", () => {
       if (dom.tabQuiz.checked) {
         if (!state.quiz.currentWord) {
@@ -2766,6 +2829,7 @@
         word.mastered = !word.mastered;
         saveState();
         renderHero();
+        renderFilterPills();
         renderLibrary();
         showToast(word.mastered ? `已標記「${word.term}」為已掌握` : `已取消「${word.term}」的已掌握狀態`);
       } else if (action === "toggle-pin") {
@@ -2778,6 +2842,7 @@
           showToast(`已置頂「${word.term}」`);
         }
         saveState();
+        renderFilterPills();
         renderLibrary();
       } else if (action === "move-up" || action === "move-down") {
         ensureCustomOrder();
@@ -2887,7 +2952,10 @@
       const btn = e.target.closest("[data-feedback-action]");
       if (!btn || !state.quiz.currentWord) return;
       const action = btn.dataset.feedbackAction;
-      const word = state.quiz.currentWord;
+      const word =
+        state.words.find((w) => w.id === state.quiz.currentWord.id) ||
+        state.quiz.currentWord;
+      state.quiz.currentWord = word;
 
       if (action === "speak") {
         speakTerm(word.term, btn);
@@ -2896,7 +2964,7 @@
         state.quiz.justAutoMastered = false;
         saveState();
         renderHero();
-        renderQuizFilterPills();
+        renderFilterPills();
         renderLibrary();
         renderQuiz();
         showToast(word.mastered ? `已標記「${word.term}」為已掌握` : `已取消「${word.term}」的已掌握狀態`);
