@@ -514,8 +514,15 @@
     renderQuizFilterPills();
   }
 
+  const TYPING_EXCLUDED_POS = new Set(["名詞片語", "片語"]);
+
+  function isExcludedInTyping(word) {
+    return TYPING_EXCLUDED_POS.has(word.pos) || word.wordType === "片語";
+  }
+
   function renderQuizFilterPills() {
     const { topic: activeTopic, pos: activePos, excludeMastered } = state.quiz.filters;
+    const isTypingMode = state.quiz.mode === "typing";
     dom.toggleExcludeMastered.checked = excludeMastered;
 
     // Collect canonical ordered keys from all words
@@ -535,12 +542,13 @@
       }
     }
 
-    // Count matching words per topic (respecting activePos & excludeMastered) and per pos (respecting activeTopic & excludeMastered)
+    // Count matching words per topic (respecting activePos, excludeMastered & typing exclusion)
     const topicCounts = new Map(allTopics.map((t) => [t, 0]));
     const posCounts = new Map(allPos.map((p) => [p, 0]));
 
     for (const w of state.words) {
       if (excludeMastered && w.mastered) continue;
+      if (isTypingMode && isExcludedInTyping(w)) continue;
       if (activePos === "all" || w.pos === activePos) {
         topicCounts.set(w.topic, (topicCounts.get(w.topic) || 0) + 1);
       }
@@ -568,12 +576,15 @@
         activePos === "all" ? "is-active" : ""
       }" data-quiz-pos="all">全部詞性</button>`,
       ...allPos.map((p) => {
-        const count = posCounts.get(p) || 0;
+        const disabledInTyping = isTypingMode && TYPING_EXCLUDED_POS.has(p);
+        const count = disabledInTyping ? 0 : posCounts.get(p) || 0;
         return `<button type="button" class="filter-pill ${
-          activePos === p ? "is-active" : ""
-        }" data-quiz-pos="${escapeHtml(p)}"><span>${escapeHtml(
+          !disabledInTyping && activePos === p ? "is-active" : ""
+        } ${disabledInTyping ? "is-disabled" : ""}" data-quiz-pos="${escapeHtml(
           p
-        )}</span><span class="pill-count">${count}</span></button>`;
+        )}" ${disabledInTyping ? 'disabled title="拼字回憶不適用"' : ""}><span>${escapeHtml(
+          p
+        )}</span><span class="pill-count">${disabledInTyping ? "已停用" : count}</span></button>`;
       }),
     ].join("");
   }
@@ -724,8 +735,10 @@
   // =========================================================================
   function getQuizPool() {
     const { topic, pos, excludeMastered } = state.quiz.filters;
+    const isTypingMode = state.quiz.mode === "typing";
     return state.words.filter((w) => {
       if (excludeMastered && w.mastered) return false;
+      if (isTypingMode && isExcludedInTyping(w)) return false;
       if (topic !== "all" && w.topic !== topic) return false;
       if (pos !== "all" && w.pos !== pos) return false;
       return true;
@@ -2298,7 +2311,14 @@
       const btn = e.target.closest("[data-quiz-mode]");
       if (!btn) return;
       state.quiz.mode = btn.dataset.quizMode;
+      if (
+        state.quiz.mode === "typing" &&
+        TYPING_EXCLUDED_POS.has(state.quiz.filters.pos)
+      ) {
+        state.quiz.filters.pos = "all";
+      }
       state.quiz.recentIds = [];
+      renderQuizFilterPills();
       loadNextQuizQuestion();
     });
 
@@ -2331,7 +2351,7 @@
 
     dom.quizPosPills.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-quiz-pos]");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       state.quiz.filters.pos = btn.dataset.quizPos;
       state.quiz.recentIds = [];
       renderQuizFilterPills();
