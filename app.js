@@ -237,12 +237,6 @@
     btnLoadMore: document.getElementById("btn-load-more"),
 
     // Add Word
-    photoInput: document.getElementById("photo-upload-input"),
-    uploadPreviewWrap: document.getElementById("upload-preview-wrap"),
-    uploadPreviewImg: document.getElementById("upload-preview-img"),
-    uploadStatus: document.getElementById("upload-status"),
-    ocrChipsWrap: document.getElementById("ocr-chips-wrap"),
-    ocrChips: document.getElementById("ocr-chips"),
     addForm: document.getElementById("add-word-form"),
     inputTerm: document.getElementById("input-term"),
     btnLookupDict: document.getElementById("btn-lookup-dict"),
@@ -1414,17 +1408,8 @@
   }
 
   // =========================================================================
-  // 8. Add Word: Free In-Browser OCR (Tesseract.js) + Free Dictionary API
+  // 8. Add Word: AI Enrichment (/api/enrich) + Dictionary Fallback
   // =========================================================================
-  const OCR_STOPWORDS = new Set([
-    "the", "and", "for", "that", "this", "with", "from", "have", "were", "been",
-    "they", "their", "there", "which", "about", "would", "could", "should",
-    "into", "over", "after", "before", "under", "between", "through", "where",
-    "when", "what", "while", "also", "more", "most", "some", "such", "than",
-    "then", "them", "these", "those", "very", "just", "only", "even", "much",
-    "many", "other", "your", "ours", "here", "will", "does", "done", "make",
-  ]);
-
   const POS_EN_TO_ZH = {
     noun: "名詞",
     verb: "動詞",
@@ -1433,24 +1418,6 @@
     phrase: "片語",
     idiom: "片語",
   };
-
-  function extractCandidateWords(rawText) {
-    const matches = rawText.match(/[A-Za-z][A-Za-z'-]{2,}/g) || [];
-    const seen = new Set();
-    const results = [];
-
-    for (const raw of matches) {
-      const cleaned = raw.replace(/^['-]+|['-]+$/g, "");
-      const lower = cleaned.toLowerCase();
-      if (cleaned.length < 4 || OCR_STOPWORDS.has(lower) || seen.has(lower)) {
-        continue;
-      }
-      seen.add(lower);
-      results.push(cleaned);
-      if (results.length >= 24) break;
-    }
-    return results;
-  }
 
   const TOPIC_RULES = [
     {
@@ -1842,60 +1809,6 @@
     }
   }
 
-  async function extractVocabFromPhoto(file) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      dom.uploadPreviewImg.src = String(reader.result || "");
-      dom.uploadPreviewWrap.hidden = false;
-    };
-    reader.readAsDataURL(file);
-
-    dom.ocrChipsWrap.hidden = true;
-    dom.ocrChips.innerHTML = "";
-
-    if (!window.Tesseract || typeof window.Tesseract.recognize !== "function") {
-      dom.uploadStatus.textContent =
-        "未能載入離線 OCR 模組，請確認網絡連線後重試，或直接手動輸入詞彙。";
-      return;
-    }
-
-    dom.uploadStatus.textContent = "正在辨識圖片中的英文文字... 0%";
-
-    try {
-      const result = await window.Tesseract.recognize(file, "eng", {
-        logger: (m) => {
-          if (m && m.status === "recognizing text" && typeof m.progress === "number") {
-            const pct = Math.round(m.progress * 100);
-            dom.uploadStatus.textContent = `正在辨識圖片中的英文文字... ${pct}%`;
-          }
-        },
-      });
-
-      const rawText = (result && result.data && result.data.text) || "";
-      const words = extractCandidateWords(rawText);
-
-      if (words.length === 0) {
-        dom.uploadStatus.textContent =
-          "圖片中未偵測到清晰的英文生字，請換一張較清晰的圖片或直接手動輸入。";
-        return;
-      }
-
-      dom.uploadStatus.textContent = `辨識完成！找到 ${words.length} 個英文詞彙：`;
-      dom.ocrChips.innerHTML = words
-        .map(
-          (w) =>
-            `<button type="button" class="ocr-chip" data-ocr-word="${escapeHtml(
-              w
-            )}">${escapeHtml(w)}</button>`
-        )
-        .join("");
-      dom.ocrChipsWrap.hidden = false;
-    } catch (err) {
-      console.error("OCR error:", err);
-      dom.uploadStatus.textContent = "圖片辨識失敗，請換一張圖片或直接手動輸入。";
-    }
-  }
-
   async function handleAddWordSubmit(event) {
     event.preventDefault();
 
@@ -2012,8 +1925,6 @@
     dom.addForm.reset();
     delete dom.addForm.dataset.aiExampleZh;
     renderDuplicateWarning(null);
-    dom.uploadPreviewWrap.hidden = true;
-    dom.photoInput.value = "";
 
     switchTab("library");
     showToast(
@@ -2990,7 +2901,7 @@
       }
     });
 
-    // Add Word form, live duplicate check, dictionary lookup, batch import & photo OCR
+    // Add Word form, live duplicate check, dictionary lookup & batch import
     dom.addForm.addEventListener("submit", handleAddWordSubmit);
     dom.inputTerm.addEventListener("input", () => {
       const existing = findExistingWord(dom.inputTerm.value);
@@ -3011,18 +2922,7 @@
     dom.btnLookupDict.addEventListener("click", () => {
       lookupEnglishDictionary(dom.inputTerm.value);
     });
-    dom.ocrChips.addEventListener("click", (e) => {
-      const chip = e.target.closest("[data-ocr-word]");
-      if (!chip) return;
-      const word = chip.dataset.ocrWord;
-      dom.inputTerm.value = word;
-      lookupEnglishDictionary(word);
-    });
     dom.btnBatchImport.addEventListener("click", handleBatchImport);
-    dom.photoInput.addEventListener("change", (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (file) extractVocabFromPhoto(file);
-    });
 
     // Settings modal controls
     dom.toggleAutoMaster.addEventListener("change", (e) => {

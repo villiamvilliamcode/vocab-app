@@ -846,42 +846,6 @@ button {
   gap: 8px;
 }
 
-.upload-zone {
-  border: 1.5px dashed var(--border-medium);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.02);
-  padding: 24px 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 8px;
-  color: var(--text-muted);
-}
-
-.upload-zone-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--accent-gold-soft);
-  color: var(--accent-gold);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 2px;
-}
-
-.upload-zone-title {
-  font-size: 0.92rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.upload-zone-sub {
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
 .form-grid {
   display: flex;
   flex-direction: column;
@@ -1251,90 +1215,6 @@ button {
 
 .btn-quiz-next[hidden] {
   display: none;
-}
-
-/* Photo Upload Interactive Zone */
-.upload-zone {
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.upload-zone:hover {
-  border-color: var(--accent-gold);
-  background: rgba(248, 213, 72, 0.04);
-}
-
-.upload-input {
-  display: none;
-}
-
-.upload-preview-wrap {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-.upload-preview-wrap[hidden] {
-  display: none;
-}
-
-.upload-preview-img {
-  max-width: 100%;
-  max-height: 180px;
-  border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  object-fit: contain;
-}
-
-.upload-status {
-  font-size: 0.82rem;
-  color: var(--accent-gold);
-  text-align: center;
-}
-
-.ocr-chips-wrap {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 6px;
-}
-
-.ocr-chips-wrap[hidden] {
-  display: none;
-}
-
-.ocr-chips-label {
-  font-size: 0.78rem;
-  color: var(--text-muted);
-}
-
-.ocr-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.ocr-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 5px 12px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-pill);
-  border: 1px solid var(--border-medium);
-  color: var(--text-primary);
-  font-family: var(--font-serif);
-  font-size: 0.88rem;
-  font-weight: 600;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.ocr-chip:hover {
-  background: var(--accent-gold);
-  border-color: var(--accent-gold);
-  color: var(--text-on-gold);
 }
 
 .term-input-row {
