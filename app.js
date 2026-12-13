@@ -1395,6 +1395,41 @@
     }
   }
 
+  function buildFallbackExample(term, pos) {
+    const clean = term.replace(/\s*\([^)]*\)/g, "").trim();
+    const lower = clean.toLowerCase();
+    if (pos === "動詞") {
+      return `The report helps readers better ${lower} the long-term impact of the decision.`;
+    }
+    if (pos === "形容詞") {
+      return `Analysts described the new approach as remarkably ${lower} under changing conditions.`;
+    }
+    if (pos === "副詞") {
+      return `The team responded ${lower} when unexpected challenges emerged during the review.`;
+    }
+    if (pos === "片語") {
+      return `In serious discussions, leaders often need to ${lower} rather than ignore the root issue.`;
+    }
+    if (pos === "名詞片語") {
+      return `Recent policy debates have drawn renewed attention to the question of ${lower}.`;
+    }
+    return `Understanding ${lower} is essential for evaluating how complex systems evolve over time.`;
+  }
+
+  function buildUsageTip(term, pos, topic) {
+    const clean = term.replace(/\s*\([^)]*\)/g, "").trim();
+    const posNoteMap = {
+      動詞: `作為動詞使用，可直接接賓語或用於分析趨勢與行動`,
+      形容詞: `作為形容詞使用，適合修飾現象、態度、政策或人物特質`,
+      副詞: `作為副詞使用，適合修飾動詞或整句語氣以增強表達精準度`,
+      名詞片語: `作為名詞片語，可直接作主語或賓語，適合正式書寫與討論`,
+      片語: `作為固定片語或表達，可直接套用於論述、評論或日常溝通`,
+      名詞: `作為名詞使用，適合在討論或寫作中精準點出核心概念`,
+    };
+    const baseNote = posNoteMap[pos] || posNoteMap["名詞"];
+    return `「${clean}」${baseNote}（常見於「${topic}」相關語境）。`;
+  }
+
   async function fetchWordMetadata(termInput) {
     const cleanWord = termInput.trim().replace(/\s*\([^)]*\)/g, "");
     const [dictRes, wordZh] = await Promise.all([
@@ -1429,8 +1464,15 @@
         if (firstMeaning && Array.isArray(firstMeaning.definitions)) {
           const firstDef = firstMeaning.definitions[0];
           if (firstDef && firstDef.definition) defEn = firstDef.definition;
-          const withExample = firstMeaning.definitions.find((d) => d && d.example);
-          if (withExample) exampleEn = withExample.example;
+          // Search across all meanings for a real dictionary example sentence
+          for (const m of entry.meanings) {
+            if (!m || !Array.isArray(m.definitions)) continue;
+            const found = m.definitions.find((d) => d && d.example);
+            if (found) {
+              exampleEn = found.example;
+              break;
+            }
+          }
         }
       }
     }
@@ -1440,9 +1482,25 @@
       finalZh = await translateToTraditionalChinese(defEn, false);
     }
 
-    const topic = inferEstablishedTopic(cleanWord, defEn, finalZh, exampleEn);
+    if (!exampleEn) {
+      exampleEn = buildFallbackExample(cleanWord, posZh);
+    }
 
-    return { cleanWord, ipa, posZh, topic, meaningZh: finalZh, meaningEn: defEn, exampleEn };
+    const topic = inferEstablishedTopic(cleanWord, defEn, finalZh, exampleEn);
+    const tip = buildUsageTip(cleanWord, posZh, topic);
+    const exampleZh = await translateToTraditionalChinese(exampleEn, false);
+
+    return {
+      cleanWord,
+      ipa,
+      posZh,
+      topic,
+      meaningZh: finalZh,
+      meaningEn: defEn,
+      exampleEn,
+      exampleZh,
+      tip,
+    };
   }
 
   async function lookupEnglishDictionary(termInput) {
@@ -1470,6 +1528,7 @@
       if (meta.meaningZh) dom.inputMeaningZh.value = meta.meaningZh;
       if (meta.meaningEn) dom.inputMeaningEn.value = meta.meaningEn;
       if (meta.exampleEn) dom.inputExampleEn.value = meta.exampleEn;
+      if (meta.tip) dom.inputTip.value = meta.tip;
 
       showToast(
         meta.meaningZh
@@ -1539,7 +1598,7 @@
     }
   }
 
-  function handleAddWordSubmit(event) {
+  async function handleAddWordSubmit(event) {
     event.preventDefault();
 
     const term = dom.inputTerm.value.trim();
@@ -1549,19 +1608,59 @@
       return;
     }
 
-    const pos = dom.inputPos.value.trim() || "名詞";
-    const meaningEn = dom.inputMeaningEn.value.trim();
-    const exampleEn = dom.inputExampleEn.value.trim();
-    const topic =
-      dom.inputTopic.value.trim() ||
-      inferEstablishedTopic(term, meaningEn, meaningZh, exampleEn);
+    const submitBtn = dom.addForm.querySelector('button[type="submit"]');
+    let ipa = dom.inputIpa.value.trim();
+    let pos = dom.inputPos.value.trim();
+    let meaningEn = dom.inputMeaningEn.value.trim();
+    let exampleEn = dom.inputExampleEn.value.trim();
+    let exampleZh = "";
+    let tip = dom.inputTip.value.trim();
+    let topic = dom.inputTopic.value.trim();
+
+    const needsAutoUsage = !exampleEn || !tip || !meaningEn || !ipa || !pos || !topic;
+
+    if (needsAutoUsage) {
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "正在自動生成用法同例句...";
+      }
+      try {
+        const meta = await fetchWordMetadata(term);
+        if (!ipa) ipa = meta.ipa;
+        if (!pos) pos = meta.posZh;
+        if (!meaningEn) meaningEn = meta.meaningEn;
+        if (!exampleEn) {
+          exampleEn = meta.exampleEn;
+          exampleZh = meta.exampleZh;
+        } else {
+          exampleZh = await translateToTraditionalChinese(exampleEn, false);
+        }
+        if (!topic) topic = meta.topic;
+        if (!tip) tip = buildUsageTip(term, pos || "名詞", topic);
+      } catch {
+        pos = pos || (term.includes(" ") ? "片語" : "名詞");
+        topic = topic || inferEstablishedTopic(term, meaningEn, meaningZh, exampleEn);
+        if (!exampleEn) exampleEn = buildFallbackExample(term, pos);
+        if (!tip) tip = buildUsageTip(term, pos, topic);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "加入字庫";
+        }
+      }
+    } else if (exampleEn) {
+      exampleZh = await translateToTraditionalChinese(exampleEn, false);
+    }
+
+    pos = pos || (term.includes(" ") ? "片語" : "名詞");
+    topic = topic || inferEstablishedTopic(term, meaningEn, meaningZh, exampleEn);
     const wordType =
       term.includes(" ") || pos.includes("片語") ? "片語" : "單字";
 
     const newWord = {
       id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       term,
-      ipa: dom.inputIpa.value.trim(),
+      ipa,
       meaningZh,
       meaningEn,
       topic,
@@ -1570,8 +1669,8 @@
       pos,
       wordType,
       exampleEn,
-      exampleZh: "",
-      tip: dom.inputTip.value.trim(),
+      exampleZh,
+      tip,
       freq: 1,
       mastered: false,
       correctCount: 0,
@@ -1597,7 +1696,7 @@
     dom.photoInput.value = "";
 
     switchTab("library");
-    showToast(`已加入「${term}」到字庫`);
+    showToast(`已加入「${term}」並自動生成用法同例句`);
   }
 
   async function handleBatchImport() {
@@ -1616,49 +1715,40 @@
     try {
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        dom.btnBatchImport.textContent = `正在查詢並匯入 (${i + 1} / ${lines.length})...`;
+        dom.btnBatchImport.textContent = `正在查詢並生成例句 (${i + 1} / ${lines.length})...`;
 
         const sepMatch = line.match(/^(.+?)\s*(?:—|–|-|:|：|\t)\s*(.+)$/);
         let term = "";
-        let meaningZh = "";
-        let ipa = "";
-        let pos = "";
-        let meaningEn = "";
-        let exampleEn = "";
+        let customZh = "";
 
         if (sepMatch) {
           term = sepMatch[1].trim();
-          meaningZh = sepMatch[2].trim();
-          pos = term.includes(" ") ? "片語" : "名詞";
+          customZh = sepMatch[2].trim();
         } else {
           term = line.replace(/^[-•*\d.)\s]+/, "").trim();
-          if (!term) continue;
-          const meta = await fetchWordMetadata(term);
-          ipa = meta.ipa;
-          pos = meta.posZh;
-          meaningZh = meta.meaningZh || "（待補充中文意思）";
-          meaningEn = meta.meaningEn;
-          exampleEn = meta.exampleEn;
         }
 
         if (!term) continue;
-        const topic = inferEstablishedTopic(term, meaningEn, meaningZh, exampleEn);
+        const meta = await fetchWordMetadata(term);
+        const pos = meta.posZh || (term.includes(" ") ? "片語" : "名詞");
+        const meaningZh = customZh || meta.meaningZh || "（待補充中文意思）";
+        const topic = inferEstablishedTopic(term, meta.meaningEn, meaningZh, meta.exampleEn);
         const isPhrase = term.includes(" ") || pos === "片語" || pos === "名詞片語";
 
         added.push({
           id: `custom-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
           term,
-          ipa,
+          ipa: meta.ipa,
           meaningZh,
-          meaningEn,
+          meaningEn: meta.meaningEn,
           topic,
           topicEn: topic,
           moduleNum: 0,
-          pos: pos || (isPhrase ? "片語" : "名詞"),
+          pos,
           wordType: isPhrase ? "片語" : "單字",
-          exampleEn,
-          exampleZh: "",
-          tip: "",
+          exampleEn: meta.exampleEn,
+          exampleZh: meta.exampleZh,
+          tip: buildUsageTip(term, pos, topic),
           freq: 1,
           mastered: false,
           correctCount: 0,
