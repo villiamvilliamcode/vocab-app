@@ -2,8 +2,16 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="英文小字庫" />
   <title>英文小字庫 — Vocabulary Learning App</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -31,70 +39,12 @@
       </button>
     </header>
 
-    <!-- Hero Stats Card -->
-    <section class="hero-card" aria-label="學習進度總覽">
-      <div class="hero-top">
-        <div class="hero-heading">
-          <div class="hero-title-row">
-            <span class="hero-title-zh">今日記多幾個字</span>
-            <span class="hero-tagline">one word</span>
-          </div>
-          <span class="hero-tagline">at a time</span>
-        </div>
-
-        <div class="accent-toggle" role="group" aria-label="發音口音">
-          <button type="button" class="accent-option" data-accent="us">美式</button>
-          <button type="button" class="accent-option is-active" data-accent="uk">英式</button>
-        </div>
-      </div>
-
-      <div class="hero-meta-row">
-        <span id="daily-quiz-pill" class="daily-pill">今日已測驗 0 題</span>
-        <button id="btn-open-auth" type="button" class="account-pill">
-          <span class="account-dot" aria-hidden="true"></span>
-          <span id="account-pill-label">登入 / 雲端同步</span>
-        </button>
-      </div>
-
-      <div class="stats-grid">
-        <div class="stat-item">
-          <span id="stat-total" class="stat-value">495</span>
-          <span class="stat-label">總詞彙</span>
-        </div>
-        <div class="stat-item">
-          <span id="stat-mastered" class="stat-value">0</span>
-          <span class="stat-label">已掌握</span>
-        </div>
-        <div class="stat-item">
-          <span id="stat-accuracy" class="stat-value">—</span>
-          <span class="stat-label">Quiz 正確率</span>
-        </div>
-      </div>
-
-      <div class="hero-actions">
-        <button id="btn-hero-quiz" type="button" class="btn btn-primary">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
-            <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
-          </svg>
-          <span>開始 Quiz</span>
-        </button>
-        <button id="btn-hero-add" type="button" class="btn btn-outline">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          <span>加入詞彙</span>
-        </button>
-      </div>
-    </section>
-
     <!-- View Switcher Radios -->
     <input class="view-radio" type="radio" name="app-view" id="tab-library" checked />
     <input class="view-radio" type="radio" name="app-view" id="tab-add" />
     <input class="view-radio" type="radio" name="app-view" id="tab-quiz" />
 
-    <!-- Sticky Segmented Navigation Bar -->
+    <!-- Fixed Bottom Navigation Bar (App Dock) -->
     <nav class="main-tabs" aria-label="主要頁面">
       <label class="tab-label" for="tab-library">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -125,6 +75,46 @@
          VIEW 1: 字庫 (Vocabulary Library)
          ==================================================================== -->
     <section class="view-panel panel-library" aria-label="字庫介面">
+      <!-- Compact Hero Stats Card -->
+      <section class="hero-card" aria-label="學習進度總覽">
+        <div class="hero-top">
+          <div class="hero-heading">
+            <div class="hero-title-row">
+              <span class="hero-title-zh">今日記多幾個字</span>
+              <span class="hero-tagline">one word at a time</span>
+            </div>
+          </div>
+
+          <div class="accent-toggle" role="group" aria-label="發音口音">
+            <button type="button" class="accent-option" data-accent="us">美式</button>
+            <button type="button" class="accent-option is-active" data-accent="uk">英式</button>
+          </div>
+        </div>
+
+        <div class="hero-meta-row">
+          <span id="daily-quiz-pill" class="daily-pill">今日已測驗 0 題</span>
+          <button id="btn-open-auth" type="button" class="account-pill">
+            <span class="account-dot" aria-hidden="true"></span>
+            <span id="account-pill-label">登入 / 雲端同步</span>
+          </button>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span id="stat-total" class="stat-value">495</span>
+            <span class="stat-label">總詞彙</span>
+          </div>
+          <div class="stat-item">
+            <span id="stat-mastered" class="stat-value">0</span>
+            <span class="stat-label">已掌握</span>
+          </div>
+          <div class="stat-item">
+            <span id="stat-accuracy" class="stat-value">—</span>
+            <span class="stat-label">Quiz 正確率</span>
+          </div>
+        </div>
+      </section>
+
       <!-- Search Input -->
       <div class="search-box">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -142,8 +132,8 @@
 
       <!-- Filter Pills -->
       <div class="filter-section">
-        <!-- Status Row -->
-        <div class="pill-row" id="status-bar">
+        <!-- Status Row (Single-Line Horizontal Scroll on Mobile) -->
+        <div class="pill-row pill-row-scroll" id="status-bar">
           <button type="button" class="filter-pill is-active" data-status="all">全部</button>
           <button type="button" class="filter-pill" data-status="learning">學習中</button>
           <button type="button" class="filter-pill" data-status="mastered">已掌握</button>
@@ -151,31 +141,51 @@
           <button type="button" class="filter-pill" data-status="pinned">已置頂</button>
         </div>
 
-        <!-- Sequence / Sort Mode Row -->
-        <div class="filter-group">
-          <span class="filter-heading">排序方式</span>
-          <div class="pill-row" id="sort-bar">
-            <button type="button" class="filter-pill is-active" data-sort="newest">最新</button>
-            <button type="button" class="filter-pill" data-sort="review">最需複習</button>
-            <button type="button" class="filter-pill" data-sort="az" id="btn-sort-alpha">A–Z</button>
-            <button type="button" class="filter-pill" data-sort="shuffle">隨機</button>
-            <button type="button" class="filter-pill" data-sort="custom">自訂排序</button>
+        <!-- Compact Filter & Sort Bar -->
+        <div class="library-filter-bar">
+          <button id="btn-toggle-library-filters" type="button" class="quiz-pool-pill quiz-pool-btn" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="6" x2="20" y2="6"></line>
+              <line x1="7" y1="12" x2="17" y2="12"></line>
+              <line x1="10" y1="18" x2="14" y2="18"></line>
+            </svg>
+            <span id="library-filter-label">排序：最新 · 篩選</span>
+            <svg id="library-filter-chevron" class="chevron-icon is-collapsed" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="18 15 12 9 6 15"></polyline>
+            </svg>
+          </button>
+          <div class="library-filter-right">
+            <button id="btn-reset-library-filters" type="button" class="filter-reset-btn" hidden>重設</button>
+            <p id="results-meta" class="results-meta">顯示 0 / 0 個詞彙</p>
           </div>
         </div>
 
-        <!-- Topic Category -->
-        <div class="filter-group">
-          <span class="filter-heading">主題類別</span>
-          <div class="pill-row" id="topic-pills"></div>
-        </div>
+        <!-- Collapsible Sort, Topic & POS Panel -->
+        <div id="library-filter-panel" class="library-filter-panel" hidden>
+          <!-- Sequence / Sort Mode Row -->
+          <div class="filter-group">
+            <span class="filter-heading">排序方式</span>
+            <div class="pill-row" id="sort-bar">
+              <button type="button" class="filter-pill is-active" data-sort="newest">最新</button>
+              <button type="button" class="filter-pill" data-sort="review">最需複習</button>
+              <button type="button" class="filter-pill" data-sort="az" id="btn-sort-alpha">A–Z</button>
+              <button type="button" class="filter-pill" data-sort="shuffle">隨機</button>
+              <button type="button" class="filter-pill" data-sort="custom">自訂排序</button>
+            </div>
+          </div>
 
-        <!-- Part of Speech / Type -->
-        <div class="filter-group">
-          <span class="filter-heading">詞性 / 類型</span>
-          <div class="pill-row" id="pos-pills"></div>
-        </div>
+          <!-- Topic Category -->
+          <div class="filter-group">
+            <span class="filter-heading">主題類別</span>
+            <div class="pill-row" id="topic-pills"></div>
+          </div>
 
-        <p id="results-meta" class="results-meta">顯示 0 / 0 個詞彙</p>
+          <!-- Part of Speech / Type -->
+          <div class="filter-group">
+            <span class="filter-heading">詞性 / 類型</span>
+            <div class="pill-row" id="pos-pills"></div>
+          </div>
+        </div>
       </div>
 
       <!-- Vocabulary Cards Container -->
@@ -275,17 +285,17 @@
       </div>
 
       <div class="quiz-meta-bar">
-        <button id="btn-toggle-quiz-filters" type="button" class="quiz-pool-pill quiz-pool-btn" aria-expanded="true">
+        <button id="btn-toggle-quiz-filters" type="button" class="quiz-pool-pill quiz-pool-btn" aria-expanded="false">
           <span id="quiz-pool-label">範圍：全部詞彙 (495)</span>
-          <svg id="quiz-filter-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg id="quiz-filter-chevron" class="chevron-icon is-collapsed" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="18 15 12 9 6 15"></polyline>
           </svg>
         </button>
         <span id="quiz-session-score">本次測驗：0 / 0</span>
       </div>
 
-      <!-- Quiz Filter Panel (Topic & POS) -->
-      <div id="quiz-filter-panel" class="quiz-filter-panel">
+      <!-- Quiz Filter Panel (Topic & POS, collapsed by default) -->
+      <div id="quiz-filter-panel" class="quiz-filter-panel" hidden>
         <label class="toggle-row">
           <span class="toggle-text">
             <span class="toggle-title">只測未掌握詞彙</span>
@@ -375,6 +385,12 @@
             <input id="import-json-input" type="file" accept="application/json" hidden />
           </label>
         </div>
+      </div>
+
+      <div id="pwa-install-section" class="modal-section" hidden>
+        <span class="field-label">加到主畫面 (App 模式)</span>
+        <p id="pwa-install-hint" class="modal-hint">在 Safari 按下方「分享」圖示，再選「加至主畫面」，即可全螢幕當作獨立 App 使用並支援離線溫習。</p>
+        <button id="btn-pwa-install" type="button" class="btn btn-primary btn-full" hidden>安裝「英文小字庫」到主畫面</button>
       </div>
 
       <div class="modal-section">

@@ -39,6 +39,7 @@
     shuffleRank: new Map(),
     visibleLimit: PAGE_SIZE,
     expandedIds: new Set(),
+    libraryFiltersOpen: false,
     auth: {
       user: null,
       displayName: "",
@@ -64,7 +65,7 @@
         pos: "all",
         excludeMastered: false,
       },
-      filtersOpen: true,
+      filtersOpen: false,
     },
   };
 
@@ -217,8 +218,6 @@
     statTotal: document.getElementById("stat-total"),
     statMastered: document.getElementById("stat-mastered"),
     statAccuracy: document.getElementById("stat-accuracy"),
-    btnHeroQuiz: document.getElementById("btn-hero-quiz"),
-    btnHeroAdd: document.getElementById("btn-hero-add"),
 
     // Tabs
     tabLibrary: document.getElementById("tab-library"),
@@ -228,6 +227,11 @@
     // Library
     searchInput: document.getElementById("search-input"),
     statusBar: document.getElementById("status-bar"),
+    btnToggleLibraryFilters: document.getElementById("btn-toggle-library-filters"),
+    libraryFilterLabel: document.getElementById("library-filter-label"),
+    libraryFilterChevron: document.getElementById("library-filter-chevron"),
+    btnResetLibraryFilters: document.getElementById("btn-reset-library-filters"),
+    libraryFilterPanel: document.getElementById("library-filter-panel"),
     sortBar: document.getElementById("sort-bar"),
     btnSortAlpha: document.getElementById("btn-sort-alpha"),
     topicPills: document.getElementById("topic-pills"),
@@ -276,6 +280,9 @@
     btnQuizNext: document.getElementById("btn-quiz-next"),
 
     // Settings Modal
+    pwaInstallSection: document.getElementById("pwa-install-section"),
+    pwaInstallHint: document.getElementById("pwa-install-hint"),
+    btnPwaInstall: document.getElementById("btn-pwa-install"),
     settingsModal: document.getElementById("settings-modal"),
     btnCloseSettings: document.getElementById("btn-close-settings"),
     toggleAutoMaster: document.getElementById("toggle-auto-master"),
@@ -649,7 +656,42 @@
       btn.classList.toggle("is-active", active);
     });
 
+    updateLibraryFilterSummary();
     renderQuizFilterPills();
+  }
+
+  function updateLibraryFilterSummary() {
+    const sortNames = {
+      newest: "最新",
+      review: "最需複習",
+      az: "A–Z",
+      za: "Z–A",
+      shuffle: "隨機",
+      custom: "自訂",
+    };
+    const parts = [`排序：${sortNames[state.filters.sort] || "最新"}`];
+    if (state.filters.topic !== "all") {
+      parts.push(state.filters.topic);
+    }
+    if (state.filters.pos !== "all") {
+      parts.push(state.filters.pos === SINGLE_WORD_FILTER ? "單字" : state.filters.pos);
+    }
+    if (parts.length === 1) {
+      parts.push("篩選");
+    }
+    if (dom.libraryFilterLabel) {
+      dom.libraryFilterLabel.textContent = parts.join(" · ");
+    }
+
+    const hasActiveFilter =
+      state.filters.topic !== "all" ||
+      state.filters.pos !== "all" ||
+      state.filters.status !== "all" ||
+      state.filters.sort !== "newest" ||
+      state.filters.search.trim() !== "";
+    if (dom.btnResetLibraryFilters) {
+      dom.btnResetLibraryFilters.hidden = !hasActiveFilter;
+    }
   }
 
   const TYPING_EXCLUDED_POS = new Set(["名詞片語", "片語"]);
@@ -2632,20 +2674,18 @@
       });
     });
 
-    dom.btnHeroQuiz.addEventListener("click", () => {
-      switchTab("quiz");
-      loadNextQuizQuestion();
-    });
-
-    dom.btnHeroAdd.addEventListener("click", () => {
-      switchTab("add");
-    });
-
-    // Tab radio change
+    // Tab radio change (scroll cleanly to top on view switch)
     dom.tabLibrary.addEventListener("change", () => {
       if (dom.tabLibrary.checked) {
         renderFilterPills();
         renderLibrary();
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+    });
+
+    dom.tabAdd.addEventListener("change", () => {
+      if (dom.tabAdd.checked) {
+        window.scrollTo({ top: 0, behavior: "instant" });
       }
     });
 
@@ -2656,14 +2696,49 @@
         } else {
           updateQuizPoolLabel();
         }
+        window.scrollTo({ top: 0, behavior: "instant" });
       }
+    });
+
+    // Re-tapping the already active bottom tab scrolls smoothly to top (iOS app feel)
+    document.querySelectorAll(".main-tabs .tab-label").forEach((lbl) => {
+      lbl.addEventListener("click", () => {
+        const targetId = lbl.getAttribute("for");
+        const radio = targetId ? document.getElementById(targetId) : null;
+        if (radio && radio.checked) {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
     });
 
     // Search
     dom.searchInput.addEventListener("input", (e) => {
       state.filters.search = e.target.value;
       state.visibleLimit = PAGE_SIZE;
+      updateLibraryFilterSummary();
       renderLibrary();
+    });
+
+    // Library collapsible filter panel toggle & reset
+    dom.btnToggleLibraryFilters.addEventListener("click", () => {
+      state.libraryFiltersOpen = !state.libraryFiltersOpen;
+      dom.libraryFilterPanel.hidden = !state.libraryFiltersOpen;
+      dom.btnToggleLibraryFilters.setAttribute("aria-expanded", String(state.libraryFiltersOpen));
+      dom.libraryFilterChevron.classList.toggle("is-collapsed", !state.libraryFiltersOpen);
+    });
+
+    dom.btnResetLibraryFilters.addEventListener("click", () => {
+      state.filters.search = "";
+      state.filters.status = "all";
+      state.filters.sort = "newest";
+      state.filters.topic = "all";
+      state.filters.pos = "all";
+      state.visibleLimit = PAGE_SIZE;
+      dom.searchInput.value = "";
+      saveState();
+      renderFilterPills();
+      renderLibrary();
+      showToast("已重設所有篩選與排序");
     });
 
     // Status pills
@@ -2813,9 +2888,7 @@
       state.quiz.filtersOpen = !state.quiz.filtersOpen;
       dom.quizFilterPanel.hidden = !state.quiz.filtersOpen;
       dom.btnToggleQuizFilters.setAttribute("aria-expanded", String(state.quiz.filtersOpen));
-      dom.quizFilterChevron.innerHTML = state.quiz.filtersOpen
-        ? '<polyline points="18 15 12 9 6 15"></polyline>'
-        : '<polyline points="6 9 12 15 18 9"></polyline>';
+      dom.quizFilterChevron.classList.toggle("is-collapsed", !state.quiz.filtersOpen);
     });
 
     dom.toggleExcludeMastered.addEventListener("change", (e) => {
@@ -2959,7 +3032,58 @@
   }
 
   // =========================================================================
-  // 11. Bootstrap
+  // 11. PWA Service Worker & Home Screen Install Helper
+  // =========================================================================
+  let deferredInstallPrompt = null;
+
+  function initPWA() {
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+
+    const isStandalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true;
+
+    if (isStandalone || !dom.pwaInstallSection) return;
+
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    if (isIOS) {
+      dom.pwaInstallSection.hidden = false;
+      dom.btnPwaInstall.hidden = true;
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      dom.pwaInstallSection.hidden = false;
+      dom.pwaInstallHint.textContent = "將「英文小字庫」安裝到主畫面，即可全螢幕使用並支援離線溫習。";
+      dom.btnPwaInstall.hidden = false;
+    });
+
+    if (dom.btnPwaInstall) {
+      dom.btnPwaInstall.addEventListener("click", async () => {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        const result = await deferredInstallPrompt.userChoice;
+        if (result && result.outcome === "accepted") {
+          dom.pwaInstallSection.hidden = true;
+          showToast("已加入主畫面");
+        }
+        deferredInstallPrompt = null;
+      });
+    }
+
+    window.addEventListener("appinstalled", () => {
+      dom.pwaInstallSection.hidden = true;
+      deferredInstallPrompt = null;
+    });
+  }
+
+  // =========================================================================
+  // 12. Bootstrap
   // =========================================================================
   function init() {
     initWords();
@@ -2968,6 +3092,7 @@
     renderLibrary();
     bindEvents();
     initCloudAuth();
+    initPWA();
   }
 
   init();
