@@ -1970,7 +1970,8 @@
     let tip = dom.inputTip.value.trim();
     let topic = dom.inputTopic.value.trim();
 
-    const needsAiEnrich = !exampleEn || !tip || !meaningEn || !ipa || !pos || !topic;
+    const needsAiEnrich =
+      !exampleEn || !exampleZh || !tip || !meaningEn || !ipa || !pos || !topic;
     let wasCorrected = false;
 
     if (needsAiEnrich) {
@@ -1990,6 +1991,8 @@
         if (!meaningEn) meaningEn = meta.meaningEn;
         if (!exampleEn) {
           exampleEn = meta.exampleEn;
+          exampleZh = meta.exampleZh;
+        } else if (!exampleZh && meta.exampleZh) {
           exampleZh = meta.exampleZh;
         }
         if (!tip) tip = meta.tip;
