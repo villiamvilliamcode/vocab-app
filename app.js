@@ -28,11 +28,14 @@
     },
     filters: {
       search: "",
-      status: "all", // "all" | "learning" | "mastered" | "wrong" | "highfreq"
-      sort: "newest", // "newest" | "az"
+      status: "all", // "all" | "learning" | "mastered" | "wrong" | "pinned"
+      sort: "newest", // "newest" | "review" | "az" | "za" | "shuffle" | "custom"
       topic: "all",
       pos: "all",
     },
+    pinnedIds: [],
+    customOrder: [],
+    shuffleRank: new Map(),
     visibleLimit: PAGE_SIZE,
     expandedIds: new Set(),
     auth: {
@@ -94,6 +97,9 @@
       accent: state.accent,
       autoMaster: state.autoMaster,
       excludeMastered: state.quiz.filters.excludeMastered,
+      sort: state.filters.sort,
+      pinnedIds: state.pinnedIds,
+      customOrder: state.customOrder,
       dailyStats: state.dailyStats,
       progressById,
       customWords,
@@ -129,6 +135,16 @@
     if (saved && typeof saved.excludeMastered === "boolean") {
       state.quiz.filters.excludeMastered = saved.excludeMastered;
     }
+    const validSorts = ["newest", "review", "az", "za", "shuffle", "custom"];
+    if (saved && validSorts.includes(saved.sort)) {
+      state.filters.sort = saved.sort;
+    }
+    state.pinnedIds = Array.isArray(saved && saved.pinnedIds)
+      ? saved.pinnedIds.filter((id) => typeof id === "string")
+      : [];
+    state.customOrder = Array.isArray(saved && saved.customOrder)
+      ? saved.customOrder.filter((id) => typeof id === "string")
+      : [];
     const todayStr = new Date().toISOString().slice(0, 10);
     if (saved && saved.dailyStats && saved.dailyStats.date === todayStr) {
       state.dailyStats = { date: todayStr, count: saved.dailyStats.count || 0 };
@@ -199,7 +215,9 @@
 
     // Library
     searchInput: document.getElementById("search-input"),
-    statusSortBar: document.getElementById("status-sort-bar"),
+    statusBar: document.getElementById("status-bar"),
+    sortBar: document.getElementById("sort-bar"),
+    btnSortAlpha: document.getElementById("btn-sort-alpha"),
     topicPills: document.getElementById("topic-pills"),
     posPills: document.getElementById("pos-pills"),
     resultsMeta: document.getElementById("results-meta"),
@@ -416,15 +434,36 @@
   // =========================================================================
   // 6. Library Filtering, Dynamic Pills & Card Rendering
   // =========================================================================
+  function ensureShuffleRank() {
+    if (state.shuffleRank.size === state.words.length) return;
+    regenerateShuffleRank();
+  }
+
+  function regenerateShuffleRank() {
+    const ids = shuffleArray(state.words.map((w) => w.id));
+    state.shuffleRank = new Map(ids.map((id, idx) => [id, idx]));
+  }
+
+  function ensureCustomOrder() {
+    const existing = new Set(state.customOrder);
+    const allIds = state.words.map((w) => w.id);
+    const validSet = new Set(allIds);
+    // Prune deleted IDs and append any newly added words
+    const cleaned = state.customOrder.filter((id) => validSet.has(id));
+    const missing = allIds.filter((id) => !existing.has(id));
+    state.customOrder = [...missing, ...cleaned];
+  }
+
   function getFilteredWords() {
     const { search, status, sort, topic, pos } = state.filters;
     const q = search.trim().toLowerCase();
+    const pinnedSet = new Set(state.pinnedIds);
 
     const filtered = state.words.filter((w) => {
       if (status === "learning" && w.mastered) return false;
       if (status === "mastered" && !w.mastered) return false;
       if (status === "wrong" && (w.wrongCount || 0) === 0) return false;
-      if (status === "highfreq" && (w.freq || 1) < 2) return false;
+      if (status === "pinned" && !pinnedSet.has(w.id)) return false;
       if (topic !== "all" && w.topic !== topic) return false;
       if (pos !== "all" && w.pos !== pos) return false;
 
@@ -447,11 +486,47 @@
       return true;
     });
 
-    if (sort === "az") {
-      filtered.sort((a, b) => a.term.localeCompare(b.term, "en", { sensitivity: "base" }));
-    } else {
-      filtered.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    if (sort === "custom") {
+      ensureCustomOrder();
+      const orderMap = new Map(state.customOrder.map((id, idx) => [id, idx]));
+      filtered.sort((a, b) => (orderMap.get(a.id) ?? 999999) - (orderMap.get(b.id) ?? 999999));
+      return filtered;
     }
+
+    if (sort === "shuffle") {
+      ensureShuffleRank();
+    }
+
+    const pinIndexMap = new Map(state.pinnedIds.map((id, idx) => [id, idx]));
+
+    filtered.sort((a, b) => {
+      // Pinned focus words float to the top in non-custom sort modes
+      const aPinned = pinIndexMap.has(a.id);
+      const bPinned = pinIndexMap.has(b.id);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      if (aPinned && bPinned) return pinIndexMap.get(a.id) - pinIndexMap.get(b.id);
+
+      if (sort === "az") {
+        return a.term.localeCompare(b.term, "en", { sensitivity: "base" });
+      }
+      if (sort === "za") {
+        return b.term.localeCompare(a.term, "en", { sensitivity: "base" });
+      }
+      if (sort === "review") {
+        if (a.mastered !== b.mastered) return a.mastered ? 1 : -1;
+        const aNeed = (a.wrongCount || 0) - (a.correctCount || 0);
+        const bNeed = (b.wrongCount || 0) - (b.correctCount || 0);
+        if (bNeed !== aNeed) return bNeed - aNeed;
+        if ((b.wrongCount || 0) !== (a.wrongCount || 0)) {
+          return (b.wrongCount || 0) - (a.wrongCount || 0);
+        }
+        return a.term.localeCompare(b.term, "en", { sensitivity: "base" });
+      }
+      if (sort === "shuffle") {
+        return (state.shuffleRank.get(a.id) ?? 0) - (state.shuffleRank.get(b.id) ?? 0);
+      }
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
 
     return filtered;
   }
@@ -504,11 +579,16 @@
     dom.posPills.innerHTML = posHtml;
 
     // Update status & sort active states
-    dom.statusSortBar.querySelectorAll("[data-status]").forEach((btn) => {
+    dom.statusBar.querySelectorAll("[data-status]").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.status === state.filters.status);
     });
-    dom.statusSortBar.querySelectorAll("[data-sort]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.sort === state.filters.sort);
+    const isAlpha = state.filters.sort === "az" || state.filters.sort === "za";
+    dom.btnSortAlpha.textContent = state.filters.sort === "za" ? "Z–A" : "A–Z";
+    dom.sortBar.querySelectorAll("[data-sort]").forEach((btn) => {
+      const sortKey = btn.dataset.sort;
+      const active =
+        sortKey === "az" ? isAlpha : sortKey === state.filters.sort;
+      btn.classList.toggle("is-active", active);
     });
 
     renderQuizFilterPills();
@@ -589,13 +669,11 @@
     ].join("");
   }
 
-  function renderVocabCard(w) {
+  function renderVocabCard(w, indexInList, totalInList) {
     const isExpanded = state.expandedIds.has(w.id);
+    const isPinned = state.pinnedIds.includes(w.id);
+    const isCustomSort = state.filters.sort === "custom";
     const hasDetails = Boolean(w.meaningEn || w.exampleEn || w.tip);
-    const freqBadge =
-      w.freq && w.freq >= 2
-        ? `<span class="badge badge-freq">★ ×${w.freq}</span>`
-        : "";
     const ipaHtml = w.ipa
       ? `<span class="vocab-ipa">${escapeHtml(w.ipa)}</span>`
       : "";
@@ -603,6 +681,10 @@
     const masteryIcon = w.mastered
       ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="8.5 12.5 11 15 15.5 9.5"></polyline></svg>`
       : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"></circle></svg>`;
+
+    const pinIcon = `<svg width="15" height="15" viewBox="0 0 24 24" fill="${
+      isPinned ? "currentColor" : "none"
+    }" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>`;
 
     const detailsHtml = hasDetails
       ? `<div class="vocab-example-box" ${isExpanded ? "" : "hidden"}>
@@ -646,6 +728,19 @@
         </button>`
       : "<span></span>";
 
+    const reorderHtml = isCustomSort
+      ? `<span class="reorder-controls">
+          <button type="button" class="btn-reorder" data-action="move-up" data-id="${escapeHtml(
+            w.id
+          )}" aria-label="向上移動" ${indexInList === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" class="btn-reorder" data-action="move-down" data-id="${escapeHtml(
+            w.id
+          )}" aria-label="向下移動" ${
+          indexInList >= totalInList - 1 ? "disabled" : ""
+        }>↓</button>
+        </span>`
+      : "";
+
     const deleteBtnHtml = w.isCustom
       ? `<button type="button" class="btn-delete-word" data-action="delete-word" data-id="${escapeHtml(
           w.id
@@ -653,7 +748,9 @@
       : "";
 
     return `
-      <article class="vocab-card" data-word-id="${escapeHtml(w.id)}">
+      <article class="vocab-card ${isPinned ? "is-pinned" : ""}" data-word-id="${escapeHtml(
+      w.id
+    )}">
         <div class="vocab-card-main">
           <div class="vocab-content">
             <div class="vocab-word-row">
@@ -665,7 +762,6 @@
               <span class="badge badge-pos">${escapeHtml(w.pos)}</span>
               <span class="badge badge-topic">${escapeHtml(w.topic)}</span>
               <span class="badge badge-type">${escapeHtml(w.wordType || "單字")}</span>
-              ${freqBadge}
             </div>
             <span class="quiz-record-pill">Quiz 答啱 ${w.correctCount || 0} · 答錯 ${
       w.wrongCount || 0
@@ -689,12 +785,24 @@
     )}" aria-label="${w.mastered ? "取消已掌握" : "標記已掌握"}">
               ${masteryIcon}
             </button>
+            <button type="button" class="btn-pin ${
+              isPinned ? "is-pinned" : ""
+            }" data-action="toggle-pin" data-id="${escapeHtml(
+      w.id
+    )}" aria-label="${isPinned ? "取消置頂" : "置頂此詞彙"}" title="${
+      isPinned ? "取消置頂" : "置頂"
+    }">
+              ${pinIcon}
+            </button>
           </div>
         </div>
 
         <div class="vocab-card-footer">
           ${expandTriggerHtml}
-          ${deleteBtnHtml}
+          <span class="vocab-footer-right">
+            ${reorderHtml}
+            ${deleteBtnHtml}
+          </span>
         </div>
         ${detailsHtml}
       </article>
@@ -719,7 +827,9 @@
       return;
     }
 
-    dom.vocabList.innerHTML = shown.map(renderVocabCard).join("");
+    dom.vocabList.innerHTML = shown
+      .map((w, idx) => renderVocabCard(w, idx, filtered.length))
+      .join("");
 
     if (filtered.length > state.visibleLimit) {
       const remaining = filtered.length - state.visibleLimit;
@@ -1028,11 +1138,6 @@
       dom.quizBadges.innerHTML = `
         <span class="badge badge-pos">${escapeHtml(currentWord.pos)}</span>
         <span class="badge badge-topic">${escapeHtml(currentWord.topic)}</span>
-        ${
-          currentWord.freq >= 2
-            ? `<span class="badge badge-freq">★ ×${currentWord.freq}</span>`
-            : ""
-        }
       `;
     } else {
       dom.quizBadges.innerHTML = `<span class="badge badge-type">${escapeHtml(
@@ -2319,16 +2424,32 @@
       renderLibrary();
     });
 
-    // Status & Sort pills
-    dom.statusSortBar.addEventListener("click", (e) => {
-      const btn = e.target.closest(".filter-pill");
+    // Status pills
+    dom.statusBar.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-status]");
       if (!btn) return;
-      if (btn.dataset.status) {
-        state.filters.status = btn.dataset.status;
-      } else if (btn.dataset.sort) {
-        state.filters.sort = btn.dataset.sort;
+      state.filters.status = btn.dataset.status;
+      state.visibleLimit = PAGE_SIZE;
+      renderFilterPills();
+      renderLibrary();
+    });
+
+    // Sequence / Sort pills
+    dom.sortBar.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-sort]");
+      if (!btn) return;
+      const requested = btn.dataset.sort;
+      if (requested === "az") {
+        state.filters.sort = state.filters.sort === "az" ? "za" : "az";
+      } else if (requested === "shuffle") {
+        state.filters.sort = "shuffle";
+        regenerateShuffleRank();
+      } else {
+        state.filters.sort = requested;
+        if (requested === "custom") ensureCustomOrder();
       }
       state.visibleLimit = PAGE_SIZE;
+      saveState();
       renderFilterPills();
       renderLibrary();
     });
@@ -2379,6 +2500,35 @@
         renderHero();
         renderLibrary();
         showToast(word.mastered ? `已標記「${word.term}」為已掌握` : `已取消「${word.term}」的已掌握狀態`);
+      } else if (action === "toggle-pin") {
+        const idx = state.pinnedIds.indexOf(id);
+        if (idx >= 0) {
+          state.pinnedIds.splice(idx, 1);
+          showToast(`已取消置頂「${word.term}」`);
+        } else {
+          state.pinnedIds.unshift(id);
+          showToast(`已置頂「${word.term}」`);
+        }
+        saveState();
+        renderLibrary();
+      } else if (action === "move-up" || action === "move-down") {
+        ensureCustomOrder();
+        const visibleIds = getFilteredWords().map((w) => w.id);
+        const visIdx = visibleIds.indexOf(id);
+        const swapVisIdx = action === "move-up" ? visIdx - 1 : visIdx + 1;
+        if (visIdx >= 0 && swapVisIdx >= 0 && swapVisIdx < visibleIds.length) {
+          const neighborId = visibleIds[swapVisIdx];
+          const aIdx = state.customOrder.indexOf(id);
+          const bIdx = state.customOrder.indexOf(neighborId);
+          if (aIdx >= 0 && bIdx >= 0) {
+            [state.customOrder[aIdx], state.customOrder[bIdx]] = [
+              state.customOrder[bIdx],
+              state.customOrder[aIdx],
+            ];
+            saveState();
+            renderLibrary();
+          }
+        }
       } else if (action === "toggle-expand") {
         if (state.expandedIds.has(id)) {
           state.expandedIds.delete(id);

@@ -142,16 +142,25 @@
 
       <!-- Filter Pills -->
       <div class="filter-section">
-        <!-- Status & Sort Row -->
-        <div class="pill-row" id="status-sort-bar">
+        <!-- Status Row -->
+        <div class="pill-row" id="status-bar">
           <button type="button" class="filter-pill is-active" data-status="all">全部</button>
           <button type="button" class="filter-pill" data-status="learning">學習中</button>
           <button type="button" class="filter-pill" data-status="mastered">已掌握</button>
           <button type="button" class="filter-pill" data-status="wrong">答錯過</button>
-          <button type="button" class="filter-pill" data-status="highfreq">高頻 ★</button>
-          <span class="pill-divider" aria-hidden="true"></span>
-          <button type="button" class="filter-pill is-active" data-sort="newest">最新</button>
-          <button type="button" class="filter-pill" data-sort="az">A–Z</button>
+          <button type="button" class="filter-pill" data-status="pinned">已置頂</button>
+        </div>
+
+        <!-- Sequence / Sort Mode Row -->
+        <div class="filter-group">
+          <span class="filter-heading">排序方式</span>
+          <div class="pill-row" id="sort-bar">
+            <button type="button" class="filter-pill is-active" data-sort="newest">最新</button>
+            <button type="button" class="filter-pill" data-sort="review">最需複習</button>
+            <button type="button" class="filter-pill" data-sort="az" id="btn-sort-alpha">A–Z</button>
+            <button type="button" class="filter-pill" data-sort="shuffle">隨機</button>
+            <button type="button" class="filter-pill" data-sort="custom">自訂排序</button>
+          </div>
         </div>
 
         <!-- Topic Category -->
