@@ -97,6 +97,10 @@ button {
   background: none;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 /* App Shell */
 .app-shell {
   width: 100%;
