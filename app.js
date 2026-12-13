@@ -216,6 +216,7 @@
     addForm: document.getElementById("add-word-form"),
     inputTerm: document.getElementById("input-term"),
     btnLookupDict: document.getElementById("btn-lookup-dict"),
+    spellSuggestionBox: document.getElementById("spell-suggestion-box"),
     inputIpa: document.getElementById("input-ipa"),
     inputMeaningZh: document.getElementById("input-meaning-zh"),
     inputMeaningEn: document.getElementById("input-meaning-en"),
@@ -1296,11 +1297,11 @@
     },
     {
       topic: "文化、藝術與生活",
-      keywords: /\b(art|artist|music|film|movie|cinema|book|literat|fashion|style|aesthetic|beaut|design|taste|cultur|leisure|food|cuisine|travel|creativ|writ|novel|poem|poetry|museum|theater|theatre|architect|luxury|trend|decor|craft|drama|genre|critic)\w*/gi,
+      keywords: /\b(art|artist|music|film|movie|cinema|book|literat|fashion|style|aesthetic|beaut|design|taste|cultur|leisure|food|fruit|vegetable|edible|eat|eating|dish|meal|cook|cooking|recipe|salad|drink|coffee|tea|cuisine|flavor|flavour|kitchen|travel|creativ|writ|novel|poem|poetry|museum|theater|theatre|architect|luxury|trend|decor|craft|drama|genre|critic|clothing|wear|sport|game|hobby|garden|household|lifestyle)\w*/gi,
     },
     {
       topic: "科學、健康與風險",
-      keywords: /\b(scien|health|medic|disease|illness|biolog|brain|neuro|climate|nature|natural|environ|risk|disaster|virus|pandem|energy|physic|planet|carbon|research|species|body|gene|genetic|doctor|drug|patient|ecology|weather|ecosystem|catastroph|toxic|immune)\w*/gi,
+      keywords: /\b(scien|health|medic|disease|illness|biolog|botan|plant|tree|nutri|vitamin|brain|neuro|climate|nature|natural|environ|risk|disaster|virus|pandem|energy|physic|planet|carbon|research|species|body|gene|genetic|doctor|drug|patient|ecology|weather|ecosystem|catastroph|toxic|immune|chemical|organ|symptom|therapy)\w*/gi,
     },
   ];
 
@@ -1326,8 +1327,8 @@
       if (/[經濟市場財稅職場薪企業資本]/.test(meaningZh)) return "經濟與職場市場";
       if (/[媒體輿論新聞宣傳論述修辭]/.test(meaningZh)) return "媒體與論述說服";
       if (/[心理情緒道德倫理社會人格自戀焦慮]/.test(meaningZh)) return "心理、道德與社會";
-      if (/[藝術文學電影音樂美學時尚文化]/.test(meaningZh)) return "文化、藝術與生活";
-      if (/[科學醫療健康氣候環境生物風險]/.test(meaningZh)) return "科學、健康與風險";
+      if (/[藝術文學電影音樂美學時尚文化果蔬食飲茶咖啡菜煮烹生活]/.test(meaningZh)) return "文化、藝術與生活";
+      if (/[科學醫療健康氣候環境生物風險植物疾病]/.test(meaningZh)) return "科學、健康與風險";
     }
 
     return bestTopic;
@@ -1335,15 +1336,15 @@
 
   async function translateToTraditionalChinese(text, isSingleTerm = false) {
     if (!text) return "";
-    // Primary: Google Translate bilingual dictionary + neural endpoint (works in HK, no API key)
-    try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&dt=bd&q=${encodeURIComponent(
-        text
-      )}`;
-      const res = await fetch(url);
-      if (res.ok) {
+    // Primary: Google Translate bilingual dictionary + neural endpoint (prefer zh-HK, fallback zh-TW)
+    for (const targetLang of ["zh-HK", "zh-TW"]) {
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${targetLang}&dt=t&dt=bd&q=${encodeURIComponent(
+          text
+        )}`;
+        const res = await fetch(url);
+        if (!res.ok) continue;
         const data = await res.json();
-        // If single term and bilingual dictionary glosses (data[1]) exist, pick top 2-3 crisp glosses
         if (isSingleTerm && Array.isArray(data[1]) && data[1].length > 0) {
           const glosses = [];
           for (const group of data[1]) {
@@ -1362,7 +1363,6 @@
             return glosses.join("；");
           }
         }
-        // Otherwise use neural translation segments (data[0])
         if (Array.isArray(data[0])) {
           const joined = data[0]
             .map((seg) => (Array.isArray(seg) ? seg[0] : ""))
@@ -1372,9 +1372,9 @@
             return joined;
           }
         }
+      } catch {
+        // Try next language / fallback
       }
-    } catch {
-      // Fall through to secondary fallback
     }
 
     // Fallback: MyMemory
@@ -1395,59 +1395,215 @@
     }
   }
 
-  function buildFallbackExample(term, pos) {
-    const clean = term.replace(/\s*\([^)]*\)/g, "").trim();
-    const lower = clean.toLowerCase();
-    if (pos === "動詞") {
-      return `The report helps readers better ${lower} the long-term impact of the decision.`;
-    }
-    if (pos === "形容詞") {
-      return `Analysts described the new approach as remarkably ${lower} under changing conditions.`;
-    }
-    if (pos === "副詞") {
-      return `The team responded ${lower} when unexpected challenges emerged during the review.`;
-    }
-    if (pos === "片語") {
-      return `In serious discussions, leaders often need to ${lower} rather than ignore the root issue.`;
-    }
-    if (pos === "名詞片語") {
-      return `Recent policy debates have drawn renewed attention to the question of ${lower}.`;
-    }
-    return `Understanding ${lower} is essential for evaluating how complex systems evolve over time.`;
+  function stripHtmlTags(html) {
+    if (!html) return "";
+    const tmp = document.createElement("div");
+    tmp.innerHTML = String(html);
+    return (tmp.textContent || tmp.innerText || "").replace(/\s+/g, " ").trim();
   }
 
-  function buildUsageTip(term, pos, topic) {
-    const clean = term.replace(/\s*\([^)]*\)/g, "").trim();
-    const posNoteMap = {
-      動詞: `作為動詞使用，可直接接賓語或用於分析趨勢與行動`,
-      形容詞: `作為形容詞使用，適合修飾現象、態度、政策或人物特質`,
-      副詞: `作為副詞使用，適合修飾動詞或整句語氣以增強表達精準度`,
-      名詞片語: `作為名詞片語，可直接作主語或賓語，適合正式書寫與討論`,
-      片語: `作為固定片語或表達，可直接套用於論述、評論或日常溝通`,
-      名詞: `作為名詞使用，適合在討論或寫作中精準點出核心概念`,
-    };
-    const baseNote = posNoteMap[pos] || posNoteMap["名詞"];
-    return `「${clean}」${baseNote}（常見於「${topic}」相關語境）。`;
+  function levenshteinDistance(a, b) {
+    const s = a.toLowerCase();
+    const t = b.toLowerCase();
+    const m = s.length;
+    const n = t.length;
+    const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 0; i <= m; i++) dp[i][0] = i;
+    for (let j = 0; j <= n; j++) dp[0][j] = j;
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+        dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      }
+    }
+    return dp[m][n];
   }
 
-  async function fetchWordMetadata(termInput) {
+  async function suggestSpelling(word) {
+    const clean = word.trim().toLowerCase();
+    if (!clean || clean.includes(" ") || clean.length < 3) return [];
+    try {
+      const [sugRes, slRes] = await Promise.all([
+        fetch(`https://api.datamuse.com/sug?s=${encodeURIComponent(clean)}&max=5`).catch(() => null),
+        fetch(`https://api.datamuse.com/words?sl=${encodeURIComponent(clean)}&max=6`).catch(() => null),
+      ]);
+
+      const candidates = [];
+      for (const res of [sugRes, slRes]) {
+        if (res && res.ok) {
+          const list = await res.json();
+          if (Array.isArray(list)) {
+            for (const item of list) {
+              const w = item && item.word ? String(item.word).trim() : "";
+              if (w && w.toLowerCase() !== clean && /^[a-z-]+$/i.test(w)) {
+                candidates.push(w);
+              }
+            }
+          }
+        }
+      }
+
+      const unique = Array.from(new Set(candidates.map((w) => w.toLowerCase())));
+      return unique
+        .map((w) => ({ word: w, dist: levenshteinDistance(clean, w) }))
+        .filter((item) => item.dist <= Math.max(2, Math.floor(clean.length * 0.35)))
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, 3)
+        .map((item) => item.word);
+    } catch {
+      return [];
+    }
+  }
+
+  async function fetchWiktionaryEntry(word) {
+    const variants = Array.from(new Set([word.trim(), word.trim().toLowerCase()])).filter(Boolean);
+    for (const v of variants) {
+      try {
+        const res = await fetch(
+          `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(v)}`
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        const enList = Array.isArray(data && data.en) ? data.en : [];
+        if (enList.length === 0) continue;
+
+        let posZh = "";
+        let defEn = "";
+        let exampleEn = "";
+
+        for (const section of enList) {
+          const secPos = section.partOfSpeech ? section.partOfSpeech.toLowerCase() : "";
+          if (!posZh && POS_EN_TO_ZH[secPos]) {
+            posZh = POS_EN_TO_ZH[secPos];
+          }
+          const defs = Array.isArray(section.definitions) ? section.definitions : [];
+          for (const d of defs) {
+            const cleanDef = stripHtmlTags(d.definition);
+            if (!defEn && cleanDef) defEn = cleanDef;
+
+            if (!exampleEn && Array.isArray(d.parsedExamples) && d.parsedExamples.length > 0) {
+              const ex = stripHtmlTags(d.parsedExamples[0].example);
+              if (ex && ex.length <= 220) exampleEn = ex;
+            }
+            if (!exampleEn && Array.isArray(d.examples) && d.examples.length > 0) {
+              const ex = stripHtmlTags(d.examples[0]);
+              if (ex && ex.length <= 220) exampleEn = ex;
+            }
+          }
+        }
+
+        return { found: Boolean(defEn || exampleEn), posZh, defEn, exampleEn };
+      } catch {
+        // Continue to next variant
+      }
+    }
+    return { found: false, posZh: "", defEn: "", exampleEn: "" };
+  }
+
+  async function fetchRealUsageTip(word, posZh, dictSynonyms = []) {
+    const clean = word.trim().toLowerCase();
+    const parts = [];
+
+    // 1. Real collocations from Datamuse (single words)
+    if (!clean.includes(" ")) {
+      try {
+        let queryParam = "";
+        let formatter = null;
+        if (posZh === "名詞") {
+          queryParam = `rel_jjb=${encodeURIComponent(clean)}&max=4`;
+          formatter = (w) => `${w} ${clean}`;
+        } else if (posZh === "形容詞") {
+          queryParam = `rel_jja=${encodeURIComponent(clean)}&max=4`;
+          formatter = (w) => `${clean} ${w}`;
+        }
+
+        if (queryParam) {
+          const res = await fetch(`https://api.datamuse.com/words?${queryParam}`);
+          if (res.ok) {
+            const list = await res.json();
+            const collocs = (Array.isArray(list) ? list : [])
+              .map((x) => x && x.word)
+              .filter((w) => w && /^[a-z-]+$/i.test(w))
+              .slice(0, 3)
+              .map(formatter);
+            if (collocs.length > 0) {
+              parts.push(`常見搭配：${collocs.join(" · ")}`);
+            }
+          }
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+
+    // 2. Real synonyms from dictionary (or Datamuse fallback)
+    let syns = dictSynonyms.filter((s) => s && s.toLowerCase() !== clean).slice(0, 4);
+    if (syns.length === 0 && !clean.includes(" ")) {
+      try {
+        const res = await fetch(
+          `https://api.datamuse.com/words?rel_syn=${encodeURIComponent(clean)}&max=4`
+        );
+        if (res.ok) {
+          const list = await res.json();
+          syns = (Array.isArray(list) ? list : [])
+            .map((x) => x && x.word)
+            .filter((w) => w && w.toLowerCase() !== clean)
+            .slice(0, 4);
+        }
+      } catch {
+        // Ignore network errors
+      }
+    }
+
+    if (syns.length > 0) {
+      parts.push(`同義／相關詞：${syns.join(", ")}`);
+    }
+
+    return parts.join(" ｜ ");
+  }
+
+  function renderSpellSuggestions(originalTerm, suggestions) {
+    if (!suggestions || suggestions.length === 0) {
+      dom.spellSuggestionBox.hidden = true;
+      dom.spellSuggestionBox.innerHTML = "";
+      return;
+    }
+
+    dom.spellSuggestionBox.innerHTML = `
+      <span>找不到「${escapeHtml(originalTerm)}」，你是不是想輸入：</span>
+      ${suggestions
+        .map(
+          (s) =>
+            `<button type="button" class="spell-chip" data-spell-fix="${escapeHtml(
+              s
+            )}">${escapeHtml(s)}</button>`
+        )
+        .join("")}
+    `;
+    dom.spellSuggestionBox.hidden = false;
+  }
+
+  async function fetchWordMetadata(termInput, options = {}) {
     const cleanWord = termInput.trim().replace(/\s*\([^)]*\)/g, "");
-    const [dictRes, wordZh] = await Promise.all([
+    const [dictRes, wikiData] = await Promise.all([
       fetch(
         `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`
       ).catch(() => null),
-      translateToTraditionalChinese(cleanWord, true),
+      fetchWiktionaryEntry(cleanWord),
     ]);
 
     let ipa = "";
-    let posZh = cleanWord.includes(" ") ? "片語" : "名詞";
+    let posZh = "";
     let defEn = "";
     let exampleEn = "";
+    let dictSynonyms = [];
+    let foundInDict = false;
 
     if (dictRes && dictRes.ok) {
       const entries = await dictRes.json();
       const entry = Array.isArray(entries) ? entries[0] : null;
       if (entry) {
+        foundInDict = true;
         ipa = entry.phonetic || "";
         if (!ipa && Array.isArray(entry.phonetics)) {
           const withText = entry.phonetics.find((p) => p && p.text);
@@ -1459,39 +1615,76 @@
           firstMeaning && firstMeaning.partOfSpeech
             ? firstMeaning.partOfSpeech.toLowerCase()
             : "";
-        posZh = POS_EN_TO_ZH[posEn] || posZh;
+        posZh = POS_EN_TO_ZH[posEn] || "";
 
-        if (firstMeaning && Array.isArray(firstMeaning.definitions)) {
-          const firstDef = firstMeaning.definitions[0];
-          if (firstDef && firstDef.definition) defEn = firstDef.definition;
-          // Search across all meanings for a real dictionary example sentence
+        if (Array.isArray(entry.meanings)) {
           for (const m of entry.meanings) {
-            if (!m || !Array.isArray(m.definitions)) continue;
-            const found = m.definitions.find((d) => d && d.example);
-            if (found) {
-              exampleEn = found.example;
-              break;
+            if (!m) continue;
+            if (Array.isArray(m.synonyms) && m.synonyms.length > 0) {
+              dictSynonyms.push(...m.synonyms);
+            }
+            if (!Array.isArray(m.definitions)) continue;
+            for (const d of m.definitions) {
+              if (!defEn && d && d.definition) defEn = d.definition;
+              if (!exampleEn && d && d.example) exampleEn = d.example;
             }
           }
         }
       }
     }
 
+    // Merge Wiktionary results when dictionaryapi.dev lacks definition, POS, or real example
+    if (!defEn && wikiData.defEn) defEn = wikiData.defEn;
+    if (!exampleEn && wikiData.exampleEn) exampleEn = wikiData.exampleEn;
+    if (!posZh && wikiData.posZh) posZh = wikiData.posZh;
+    if (!posZh) posZh = cleanWord.includes(" ") ? "片語" : "名詞";
+
+    const foundAnyDictionary = foundInDict || wikiData.found;
+
+    // If neither dictionary recognized the word, check for spelling typos
+    if (!foundAnyDictionary) {
+      const suggestions = await suggestSpelling(cleanWord);
+      if (options.autoCorrect && suggestions.length > 0) {
+        const best = suggestions[0];
+        const correctedMeta = await fetchWordMetadata(best, { autoCorrect: false });
+        if (correctedMeta.foundInDictionary) {
+          return { ...correctedMeta, correctedFrom: cleanWord };
+        }
+      }
+      const fallbackZh = await translateToTraditionalChinese(cleanWord, true);
+      const topic = inferEstablishedTopic(cleanWord, "", fallbackZh, "");
+      return {
+        cleanWord,
+        foundInDictionary: false,
+        suggestions,
+        ipa: "",
+        posZh,
+        topic,
+        meaningZh: fallbackZh,
+        meaningEn: "",
+        exampleEn: "",
+        exampleZh: "",
+        tip: "",
+      };
+    }
+
+    const [wordZh, exampleZh, realTip] = await Promise.all([
+      translateToTraditionalChinese(cleanWord, true),
+      exampleEn ? translateToTraditionalChinese(exampleEn, false) : Promise.resolve(""),
+      fetchRealUsageTip(cleanWord, posZh, Array.from(new Set(dictSynonyms))),
+    ]);
+
     let finalZh = wordZh;
     if (!finalZh && defEn) {
       finalZh = await translateToTraditionalChinese(defEn, false);
     }
 
-    if (!exampleEn) {
-      exampleEn = buildFallbackExample(cleanWord, posZh);
-    }
-
     const topic = inferEstablishedTopic(cleanWord, defEn, finalZh, exampleEn);
-    const tip = buildUsageTip(cleanWord, posZh, topic);
-    const exampleZh = await translateToTraditionalChinese(exampleEn, false);
 
     return {
       cleanWord,
+      foundInDictionary: true,
+      suggestions: [],
       ipa,
       posZh,
       topic,
@@ -1499,7 +1692,7 @@
       meaningEn: defEn,
       exampleEn,
       exampleZh,
-      tip,
+      tip: realTip,
     };
   }
 
@@ -1512,9 +1705,16 @@
 
     dom.btnLookupDict.disabled = true;
     dom.btnLookupDict.textContent = "查詢中...";
+    renderSpellSuggestions("", []);
 
     try {
       const meta = await fetchWordMetadata(cleanWord);
+
+      if (!meta.foundInDictionary && meta.suggestions && meta.suggestions.length > 0) {
+        renderSpellSuggestions(cleanWord, meta.suggestions);
+        showToast(`找不到「${cleanWord}」，請確認拼字或點選上方建議`);
+        return;
+      }
 
       if (!meta.meaningEn && !meta.meaningZh) {
         showToast(`找不到「${cleanWord}」的資料，可直接手動輸入`);
@@ -1522,18 +1722,18 @@
       }
 
       dom.inputTerm.value = meta.cleanWord;
-      if (meta.ipa) dom.inputIpa.value = meta.ipa;
-      if (meta.posZh) dom.inputPos.value = meta.posZh;
-      if (meta.topic) dom.inputTopic.value = meta.topic;
+      dom.inputIpa.value = meta.ipa || "";
+      dom.inputPos.value = meta.posZh || "";
+      dom.inputTopic.value = meta.topic || "";
       if (meta.meaningZh) dom.inputMeaningZh.value = meta.meaningZh;
-      if (meta.meaningEn) dom.inputMeaningEn.value = meta.meaningEn;
-      if (meta.exampleEn) dom.inputExampleEn.value = meta.exampleEn;
-      if (meta.tip) dom.inputTip.value = meta.tip;
+      dom.inputMeaningEn.value = meta.meaningEn || "";
+      dom.inputExampleEn.value = meta.exampleEn || "";
+      dom.inputTip.value = meta.tip || "";
 
       showToast(
         meta.meaningZh
-          ? `已自動填入「${cleanWord}」（分類：${meta.topic}）`
-          : `已查到「${cleanWord}」的英文釋義，請補上中文意思`
+          ? `已自動填入「${meta.cleanWord}」（分類：${meta.topic}）`
+          : `已查到「${meta.cleanWord}」的英文釋義，請補上中文意思`
       );
     } catch (err) {
       console.error("Dictionary lookup failed:", err);
@@ -1622,10 +1822,24 @@
     if (needsAutoUsage) {
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = "正在自動生成用法同例句...";
+        submitBtn.textContent = "正在查詢真實例句與用法...";
       }
       try {
         const meta = await fetchWordMetadata(term);
+
+        // If the word isn't found and we have a likely spelling correction, warn once before saving
+        if (
+          !meta.foundInDictionary &&
+          meta.suggestions &&
+          meta.suggestions.length > 0 &&
+          dom.addForm.dataset.confirmedTypo !== term.toLowerCase()
+        ) {
+          dom.addForm.dataset.confirmedTypo = term.toLowerCase();
+          renderSpellSuggestions(term, meta.suggestions);
+          showToast(`拼字可能有誤：點選上方建議修正，或再按一次「加入字庫」強制儲存`);
+          return;
+        }
+
         if (!ipa) ipa = meta.ipa;
         if (!pos) pos = meta.posZh;
         if (!meaningEn) meaningEn = meta.meaningEn;
@@ -1636,12 +1850,10 @@
           exampleZh = await translateToTraditionalChinese(exampleEn, false);
         }
         if (!topic) topic = meta.topic;
-        if (!tip) tip = buildUsageTip(term, pos || "名詞", topic);
+        if (!tip) tip = meta.tip;
       } catch {
         pos = pos || (term.includes(" ") ? "片語" : "名詞");
         topic = topic || inferEstablishedTopic(term, meaningEn, meaningZh, exampleEn);
-        if (!exampleEn) exampleEn = buildFallbackExample(term, pos);
-        if (!tip) tip = buildUsageTip(term, pos, topic);
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
@@ -1651,6 +1863,9 @@
     } else if (exampleEn) {
       exampleZh = await translateToTraditionalChinese(exampleEn, false);
     }
+
+    delete dom.addForm.dataset.confirmedTypo;
+    renderSpellSuggestions("", []);
 
     pos = pos || (term.includes(" ") ? "片語" : "名詞");
     topic = topic || inferEstablishedTopic(term, meaningEn, meaningZh, exampleEn);
@@ -1729,15 +1944,16 @@
         }
 
         if (!term) continue;
-        const meta = await fetchWordMetadata(term);
-        const pos = meta.posZh || (term.includes(" ") ? "片語" : "名詞");
+        const meta = await fetchWordMetadata(term, { autoCorrect: true });
+        const finalTerm = meta.cleanWord || term;
+        const pos = meta.posZh || (finalTerm.includes(" ") ? "片語" : "名詞");
         const meaningZh = customZh || meta.meaningZh || "（待補充中文意思）";
-        const topic = inferEstablishedTopic(term, meta.meaningEn, meaningZh, meta.exampleEn);
-        const isPhrase = term.includes(" ") || pos === "片語" || pos === "名詞片語";
+        const topic = inferEstablishedTopic(finalTerm, meta.meaningEn, meaningZh, meta.exampleEn);
+        const isPhrase = finalTerm.includes(" ") || pos === "片語" || pos === "名詞片語";
 
         added.push({
           id: `custom-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-          term,
+          term: finalTerm,
           ipa: meta.ipa,
           meaningZh,
           meaningEn: meta.meaningEn,
@@ -1748,7 +1964,7 @@
           wordType: isPhrase ? "片語" : "單字",
           exampleEn: meta.exampleEn,
           exampleZh: meta.exampleZh,
-          tip: buildUsageTip(term, pos, topic),
+          tip: meta.tip || "",
           freq: 1,
           mastered: false,
           correctCount: 0,
@@ -2502,8 +2718,21 @@
       }
     });
 
-    // Add Word form, dictionary lookup, batch import & photo OCR
+    // Add Word form, dictionary lookup, spell suggestion, batch import & photo OCR
     dom.addForm.addEventListener("submit", handleAddWordSubmit);
+    dom.inputTerm.addEventListener("input", () => {
+      delete dom.addForm.dataset.confirmedTypo;
+      renderSpellSuggestions("", []);
+    });
+    dom.spellSuggestionBox.addEventListener("click", (e) => {
+      const chip = e.target.closest("[data-spell-fix]");
+      if (!chip) return;
+      const corrected = chip.dataset.spellFix;
+      dom.inputTerm.value = corrected;
+      delete dom.addForm.dataset.confirmedTypo;
+      renderSpellSuggestions("", []);
+      lookupEnglishDictionary(corrected);
+    });
     dom.btnLookupDict.addEventListener("click", () => {
       lookupEnglishDictionary(dom.inputTerm.value);
     });
