@@ -58,19 +58,19 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: "Missing required field: term" });
   }
 
-  const systemPrompt = `You are an expert bilingual English–Hong Kong Traditional Chinese (香港繁體中文) lexicographer for an advanced vocabulary app.
-Given an English word or phrase (which may contain a minor spelling typo), return ONLY a single valid JSON object (no markdown, no commentary) with these exact keys:
+  const systemPrompt = `You are an expert bilingual English–Hong Kong Traditional Chinese (香港繁體中文) lexicographer for an advanced vocabulary app modelled on New Yorker / Economist reading notes.
+Given an English word or phrase (which may contain a minor spelling typo, parenthetical note, or inflected verb form), return ONLY a single valid JSON object (no markdown, no commentary) with these exact keys:
 {
-  "term": "Corrected English word or phrase (preserve natural capitalization, e.g. 'Avocado' or 'Status quo')",
-  "corrected": true or false (true ONLY if you fixed a spelling typo like Advocado -> Avocado),
-  "ipa": "UK IPA transcription wrapped in slashes, e.g. /ˌæv.əˈkɑː.dəʊ/",
+  "term": "Clean base English headword or phrase (fix spelling typos like Advocado -> Avocado; lemmatize inflected verbs like Circumvented -> Circumvent; remove parenthetical notes like '(in AI)' or '/' alternatives; use natural sentence case for phrases like 'Vendor lock-in' or 'Present a united front'; use standard ASCII hyphens)",
+  "corrected": true or false (true ONLY if you fixed a spelling typo or normalized the headword),
+  "ipa": "Accurate UK IPA transcription wrapped in slashes for the word or phrase, e.g. /ˌæv.əˈkɑː.dəʊ/ or /ˈven.də ˈlɒk.ɪn/",
   "pos": "EXACTLY ONE of: ${ALLOWED_POS.join(", ")}",
   "topic": "EXACTLY ONE of: ${ALLOWED_TOPICS.join(", ")}",
-  "meaningZh": "Concise, accurate Hong Kong Traditional Chinese meaning (use HK terms like 牛油果 instead of 酪梨; separate 2-3 senses with ； if helpful)",
-  "meaningEn": "Clear, concise plain English definition (1 sentence)",
-  "exampleEn": "A natural, idiomatic, realistic English example sentence using the exact word/phrase in an authentic context",
-  "exampleZh": "Natural Hong Kong Traditional Chinese translation of exampleEn",
-  "tip": "1 short, genuinely useful Hong Kong Traditional Chinese usage note (real collocations, register, or nuance; NEVER write generic filler)"
+  "meaningZh": "Concise, accurate Hong Kong Traditional Chinese meaning (use HK terms like 牛油果, 用家, 規例, 質素, 樽頸 instead of Taiwan terms; separate 2-3 senses with ；; NEVER write meta-references like 在本文中 or 在文中)",
+  "meaningEn": "Clear, concise plain English definition (1 sentence; NEVER write 'in this article')",
+  "exampleEn": "A complete, self-contained, natural 12–24 word English example sentence in New Yorker / Economist register. NO outer quotation marks, NO sentence fragments. MUST contain the exact target term (or a natural inflection) so a Cloze Quiz can blank it cleanly, and MUST match the exact sense in meaningZh.",
+  "exampleZh": "Natural, idiomatic Hong Kong Traditional Chinese translation of exampleEn",
+  "tip": "1–2 concise sentences in Hong Kong Traditional Chinese starting with concrete English collocations/prepositions ('常見搭配：...') and explaining register, grammar pattern, or nuance vs simpler everyday words. NEVER write generic filler like '常見於討論...' or English-only tips."
 }
 Rules:
 - Everyday food, lifestyle, art, hobbies, and culture belong to "文化、藝術與生活".
@@ -114,7 +114,11 @@ Rules:
     const content = data?.choices?.[0]?.message?.content || "";
     const parsed = extractJsonObject(content);
 
-    const finalTerm = String(parsed.term || rawTerm).trim();
+    const finalTerm = String(parsed.term || rawTerm)
+      .replace(/\s*\([^)]*\)/g, "")
+      .replace(/[\u2011\u2013]/g, "-")
+      .replace(/\s+/g, " ")
+      .trim();
     const finalPos = ALLOWED_POS.includes(parsed.pos)
       ? parsed.pos
       : finalTerm.includes(" ")
@@ -124,17 +128,26 @@ Rules:
       ? parsed.topic
       : "分析與論證工具";
 
+    let finalIpa = String(parsed.ipa || "").trim();
+    if (finalIpa && !finalIpa.startsWith("/")) finalIpa = `/${finalIpa}`;
+    if (finalIpa && !finalIpa.endsWith("/")) finalIpa = `${finalIpa}/`;
+
+    const finalExampleEn = String(parsed.exampleEn || "")
+      .trim()
+      .replace(/^[“”"]+|[“”"]+$/g, "")
+      .trim();
+
     return res.status(200).json({
       term: finalTerm,
       corrected:
         Boolean(parsed.corrected) ||
         finalTerm.toLowerCase() !== rawTerm.toLowerCase(),
-      ipa: String(parsed.ipa || "").trim(),
+      ipa: finalIpa,
       pos: finalPos,
       topic: finalTopic,
       meaningZh: String(parsed.meaningZh || userMeaningZh || "").trim(),
       meaningEn: String(parsed.meaningEn || "").trim(),
-      exampleEn: String(parsed.exampleEn || "").trim(),
+      exampleEn: finalExampleEn,
       exampleZh: String(parsed.exampleZh || "").trim(),
       tip: String(parsed.tip || "").trim(),
       modelUsed: data?.model || model,
