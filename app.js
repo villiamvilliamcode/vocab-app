@@ -932,12 +932,20 @@
 
   function buildTypingHint(term, level) {
     const clean = term.replace(/\s*\([^)]*\)/g, "").trim();
+    const vowels = /^[aeiou]$/i;
     const words = clean.split(/\s+/);
     return words
       .map((w) => {
-        if (w.length <= 2) return w[0] + "_".repeat(Math.max(0, w.length - 1));
-        const revealCount = level >= 2 ? Math.max(2, Math.ceil(w.length * 0.45)) : 1;
-        return w.slice(0, revealCount) + " _".repeat(w.length - revealCount);
+        const chars = Array.from(w);
+        return chars
+          .map((ch, idx) => {
+            if (!/[a-z]/i.test(ch)) return ch; // keep hyphens, apostrophes, etc.
+            if (vowels.test(ch)) return ch; // always show all vowels
+            if (level >= 1 && idx === 0) return ch; // click 1: also show first letter
+            if (level >= 2 && (idx === chars.length - 1 || idx % 2 === 0)) return ch; // click 2: reveal more consonants
+            return "_";
+          })
+          .join(" ");
       })
       .join("   ");
   }
@@ -1048,12 +1056,8 @@
       dom.quizTypingInput.classList.toggle("is-wrong", answered && !typingCorrect);
 
       if (!answered) {
-        if (hintLevel > 0) {
-          dom.quizTypingHintText.textContent = buildTypingHint(currentWord.term, hintLevel);
-          dom.quizTypingHintText.hidden = false;
-        } else {
-          dom.quizTypingHintText.hidden = true;
-        }
+        dom.quizTypingHintText.textContent = buildTypingHint(currentWord.term, hintLevel);
+        dom.quizTypingHintText.hidden = false;
         if (document.activeElement !== dom.quizTypingInput) {
           dom.quizTypingInput.value = "";
         }
