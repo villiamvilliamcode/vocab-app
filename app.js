@@ -1123,24 +1123,108 @@
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
+  const IRREGULAR_CLOZE_FORMS = {
+    be: "be|am|is|are|was|were|been|being",
+    become: "become|becomes|became|becoming",
+    begin: "begin|begins|began|begun|beginning",
+    break: "break|breaks|broke|broken|breaking",
+    bring: "bring|brings|brought|bringing",
+    build: "build|builds|built|building",
+    buy: "buy|buys|bought|buying",
+    catch: "catch|catches|caught|catching",
+    choose: "choose|chooses|chose|chosen|choosing",
+    come: "come|comes|came|coming",
+    cut: "cut|cuts|cutting",
+    do: "do|does|did|done|doing",
+    draw: "draw|draws|drew|drawn|drawing",
+    drive: "drive|drives|drove|driven|driving",
+    fall: "fall|falls|fell|fallen|falling",
+    feel: "feel|feels|felt|feeling",
+    find: "find|finds|found|finding",
+    get: "get|gets|got|gotten|getting",
+    give: "give|gives|gave|given|giving",
+    go: "go|goes|went|gone|going",
+    grow: "grow|grows|grew|grown|growing",
+    have: "have|has|had|having",
+    hold: "hold|holds|held|holding",
+    keep: "keep|keeps|kept|keeping",
+    know: "know|knows|knew|known|knowing",
+    lay: "lay|lays|laid|laying",
+    lead: "lead|leads|led|leading",
+    leave: "leave|leaves|left|leaving",
+    let: "let|lets|letting",
+    lose: "lose|loses|lost|losing",
+    make: "make|makes|made|making",
+    pay: "pay|pays|paid|paying",
+    put: "put|puts|putting",
+    rise: "rise|rises|rose|risen|rising",
+    run: "run|runs|ran|running",
+    say: "say|says|said|saying",
+    see: "see|sees|saw|seen|seeing",
+    seek: "seek|seeks|sought|seeking",
+    sell: "sell|sells|sold|selling",
+    send: "send|sends|sent|sending",
+    set: "set|sets|setting",
+    shed: "shed|sheds|shedding",
+    show: "show|shows|showed|shown|showing",
+    speak: "speak|speaks|spoke|spoken|speaking",
+    stand: "stand|stands|stood|standing",
+    strike: "strike|strikes|struck|striking",
+    take: "take|takes|took|taken|taking",
+    tell: "tell|tells|told|telling",
+    think: "think|thinks|thought|thinking",
+    throw: "throw|throws|threw|thrown|throwing",
+    wear: "wear|wears|wore|worn|wearing",
+    win: "win|wins|won|winning",
+    write: "write|writes|wrote|written|writing",
+  };
+
+  function clozeTokenPattern(tok, allowInflect) {
+    const low = tok.toLowerCase();
+    if (/^(someone|something|somebody|one['’]s|oneself)$/.test(low)) {
+      return "(?:[a-zA-Z0-9'’-]+(?:\\s+[a-zA-Z0-9'’-]+){0,4})";
+    }
+    if (allowInflect && IRREGULAR_CLOZE_FORMS[low]) {
+      return `(?:${IRREGULAR_CLOZE_FORMS[low]})`;
+    }
+    if (allowInflect && tok.length >= 4) {
+      return `${escapeRegex(tok.slice(0, -1))}[a-zA-Z'-]*`;
+    }
+    return allowInflect ? `${escapeRegex(tok)}[a-zA-Z'-]*` : escapeRegex(tok);
+  }
+
   function buildClozeHtml(word) {
-    const cleanTerm = word.term.replace(/\s*\([^)]*\)/g, "").trim();
+    const cleanTerm = word.term.replace(/\s*\([^)]*\)/g, "").replace(/\u2011/g, "-").trim();
     const example = (word.exampleEn || "").trim();
-    if (example) {
-      // Match exact phrase or inflected stem
+    if (example && cleanTerm) {
       const parts = cleanTerm.split(/\s+/).filter(Boolean);
-      const pattern =
-        parts.length === 1 && cleanTerm.length >= 5
-          ? `\\b${escapeRegex(cleanTerm.slice(0, -1))}[a-zA-Z'-]*\\b`
-          : `\\b${parts.map(escapeRegex).join("[\\s-]+")}[a-zA-Z]*\\b`;
-      const regex = new RegExp(pattern, "i");
-      if (regex.test(example)) {
-        const safeExample = escapeHtml(example);
-        const blanked = safeExample.replace(
-          new RegExp(pattern, "i"),
-          '<span class="cloze-blank">______</span>'
+      const candidates = [];
+
+      // 1. Exact / single-word stem
+      if (parts.length === 1) {
+        candidates.push(`\\b${clozeTokenPattern(parts[0], true)}\\b`);
+      } else {
+        // Exact multi-word
+        candidates.push(`\\b${parts.map(escapeRegex).join("[\\s-]+")}[a-zA-Z]*\\b`);
+        // Multi-word with inflected leading verb / last word / placeholder slots
+        const flexTokens = parts.map((p, idx) =>
+          clozeTokenPattern(p, idx === 0 || idx === parts.length - 1)
         );
-        return { html: blanked, isSentence: true };
+        candidates.push(`\\b${flexTokens.join("[\\s-]+")}\\b`);
+        // Allow 1-4 inserted modifier/object words between tokens (e.g. "dignify [the tabloid's conspiracy theory] with a response")
+        candidates.push(`\\b${flexTokens.join("(?:[\\s-]+(?:[a-zA-Z0-9'’-]+[\\s-]+){0,4})")}\\b`);
+      }
+
+      const safeExample = escapeHtml(example);
+      for (const pat of candidates) {
+        const rx = new RegExp(pat, "i");
+        if (rx.test(safeExample)) {
+          const blanked = safeExample.replace(
+            rx,
+            '<span class="cloze-blank">______</span>'
+          );
+          return { html: blanked, isSentence: true };
+        }
       }
     }
     // Fallback to plain English definition (no Chinese literal giveaway)
@@ -1155,7 +1239,7 @@
       .replace(/\s*\([^)]*\)/g, "")
       .toLowerCase()
       .replace(/[’']/g, "'")
-      .replace(/[-–—]/g, " ")
+      .replace(/[-\u2011–—]/g, " ")
       .replace(/[^a-z0-9'\s]/g, "")
       .replace(/\s+/g, " ")
       .trim();
