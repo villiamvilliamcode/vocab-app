@@ -12,9 +12,14 @@ const ALLOWED_TOPICS = [
 
 const ALLOWED_POS = ["名詞", "動詞", "形容詞", "副詞", "名詞片語", "片語"];
 const MAX_BATCH_SIZE = 5;
-const UPSTREAM_TIMEOUT_MS = 18000;
-const RETRY_DELAY_MS = 1200;
+const UPSTREAM_TIMEOUT_MS = 14000;
+const RETRY_DELAY_MS = 1000;
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+const FREE_MODEL_FALLBACKS = [
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "google/gemma-3-27b-it:free",
+  "openrouter/free",
+];
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -129,6 +134,7 @@ async function fetchProviderJson({
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   const startedAt = Date.now();
+  let modelUsed = payload.model || (Array.isArray(payload.models) ? payload.models[0] : "unknown");
 
   try {
     const upstream = await fetch(endpoint, {
@@ -138,10 +144,8 @@ async function fetchProviderJson({
       body: JSON.stringify(payload),
     });
 
-    clearTimeout(timer);
-    const elapsedMs = Date.now() - startedAt;
-
     if (!upstream.ok) {
+      const elapsedMs = Date.now() - startedAt;
       const errBody = await upstream.text().catch(() => "");
       console.error(`[enrich:${providerName}] upstream error`, {
         isBatch,
@@ -156,9 +160,11 @@ async function fetchProviderJson({
       throw err;
     }
 
+    // Keep abort timer active while reading the full JSON body!
     const data = await upstream.json();
+    const elapsedMs = Date.now() - startedAt;
     const content = data?.choices?.[0]?.message?.content || "";
-    const modelUsed = data?.model || payload.model;
+    modelUsed = data?.model || modelUsed;
 
     const parsed = extractJsonObject(content);
     if (isBatch) {
@@ -188,10 +194,9 @@ async function fetchProviderJson({
     });
     return { parsed, modelUsed, provider: providerName };
   } catch (err) {
-    clearTimeout(timer);
     const elapsedMs = Date.now() - startedAt;
     if (err && err.name === "AbortError") {
-      console.error(`[enrich:${providerName}] timeout`, { isBatch, attempt, elapsedMs });
+      console.error(`[enrich:${providerName}] timeout`, { isBatch, attempt, modelUsed, elapsedMs });
       const timeoutErr = new Error(`${providerName} timeout after ${UPSTREAM_TIMEOUT_MS}ms`);
       timeoutErr.statusCode = 504;
       timeoutErr.retryable = true;
@@ -201,6 +206,7 @@ async function fetchProviderJson({
       console.error(`[enrich:${providerName}] parse/network error`, {
         isBatch,
         attempt,
+        modelUsed,
         elapsedMs,
         error: String(err.message || err).slice(0, 200),
       });
@@ -208,6 +214,8 @@ async function fetchProviderJson({
       err.retryable = true;
     }
     throw err;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -253,12 +261,19 @@ async function runEnrichment(req, systemPrompt, userPrompt, isBatch) {
     }
   }
 
-  // 2. Fallback / Default Free: OpenRouter with json_object filtering + JSON-parse retry
+  // 2. Fallback / Default Free: OpenRouter (non-reasoning instruct :free models first, then openrouter/free)
   if (openRouterKey) {
-    const orModel = process.env.OPENROUTER_MODEL || "openrouter/free";
+    const configuredModel = (process.env.OPENROUTER_MODEL || "").trim();
     const maxAttempts = 2;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const modelPayload =
+        configuredModel && configuredModel !== "openrouter/free"
+          ? { model: configuredModel }
+          : attempt === 1
+          ? { models: FREE_MODEL_FALLBACKS }
+          : { model: "openrouter/free" };
+
       try {
         return await fetchProviderJson({
           providerName: "openrouter",
@@ -270,9 +285,10 @@ async function runEnrichment(req, systemPrompt, userPrompt, isBatch) {
             "X-Title": "Vocab Learner",
           },
           payload: {
-            model: orModel,
+            ...modelPayload,
             temperature: 0.2,
-            max_tokens: isBatch ? 2400 : 800,
+            max_tokens: isBatch ? 8000 : 4000,
+            ...(attempt === 1 ? {} : { reasoning: { effort: "minimal", exclude: true } }),
             response_format: { type: "json_object" },
             provider: { sort: "throughput" },
             messages: [
