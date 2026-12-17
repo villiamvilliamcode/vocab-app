@@ -12,8 +12,8 @@ const ALLOWED_TOPICS = [
 
 const ALLOWED_POS = ["名詞", "動詞", "形容詞", "副詞", "名詞片語", "片語"];
 const MAX_BATCH_SIZE = 5;
-const UPSTREAM_TIMEOUT_MS = 22000;
-const RETRY_DELAY_MS = 2500;
+const UPSTREAM_TIMEOUT_MS = 18000;
+const RETRY_DELAY_MS = 1500;
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 function sleep(ms) {
@@ -119,6 +119,7 @@ async function callOpenRouterWithRetry(apiKey, model, systemPrompt, userPrompt, 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+    const startedAt = Date.now();
 
     try {
       const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -133,8 +134,9 @@ async function callOpenRouterWithRetry(apiKey, model, systemPrompt, userPrompt, 
         body: JSON.stringify({
           model,
           temperature: 0.2,
-          max_tokens: isBatch ? 2600 : 700,
-          reasoning: { exclude: true },
+          max_tokens: isBatch ? 1600 : 650,
+          reasoning: { effort: "minimal", exclude: true },
+          provider: { sort: "throughput" },
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
@@ -143,16 +145,30 @@ async function callOpenRouterWithRetry(apiKey, model, systemPrompt, userPrompt, 
       });
 
       clearTimeout(timer);
+      const elapsedMs = Date.now() - startedAt;
 
       if (upstream.ok) {
         const data = await upstream.json();
         const content = data?.choices?.[0]?.message?.content || "";
+        console.log("[enrich] ok", {
+          isBatch,
+          attempt,
+          modelUsed: data?.model || model,
+          elapsedMs,
+        });
         return { data, content };
       }
 
       lastStatus = upstream.status;
       const errBody = await upstream.text().catch(() => "");
       lastError = `OpenRouter API error (${upstream.status}): ${errBody.slice(0, 240)}`;
+      console.error("[enrich] upstream error", {
+        isBatch,
+        attempt,
+        status: upstream.status,
+        elapsedMs,
+        detail: errBody.slice(0, 160),
+      });
 
       if (attempt < maxAttempts && RETRYABLE_STATUSES.has(upstream.status)) {
         await sleep(RETRY_DELAY_MS);
@@ -161,11 +177,19 @@ async function callOpenRouterWithRetry(apiKey, model, systemPrompt, userPrompt, 
       break;
     } catch (err) {
       clearTimeout(timer);
+      const elapsedMs = Date.now() - startedAt;
       const isAbort = err && err.name === "AbortError";
       lastStatus = isAbort ? 504 : 502;
       lastError = isAbort
         ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
         : String(err && err.message ? err.message : err);
+      console.error("[enrich] fetch exception", {
+        isBatch,
+        attempt,
+        status: lastStatus,
+        elapsedMs,
+        error: lastError,
+      });
 
       if (attempt < maxAttempts) {
         await sleep(RETRY_DELAY_MS);
