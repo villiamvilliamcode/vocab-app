@@ -1897,7 +1897,7 @@
             })),
           }),
         },
-        45000,
+        42000,
         signal
       );
 
@@ -2296,8 +2296,8 @@
     );
   }
 
-  const BATCH_CHUNK_SIZE = 5;
-  const BATCH_CHUNK_DELAY_MS = 2000;
+  const BATCH_CHUNK_SIZE = 3;
+  const BATCH_CHUNK_DELAY_MS = 1500;
   let batchImportAbortController = null;
 
   function renderBatchSummary(
