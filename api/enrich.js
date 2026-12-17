@@ -11,8 +11,16 @@ const ALLOWED_TOPICS = [
 ];
 
 const ALLOWED_POS = ["名詞", "動詞", "形容詞", "副詞", "名詞片語", "片語"];
+const MAX_BATCH_SIZE = 5;
+const UPSTREAM_TIMEOUT_MS = 22000;
+const RETRY_DELAY_MS = 2500;
+const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
-function extractJsonObject(rawText) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractJsonValue(rawText, expectArray = false) {
   const cleaned = String(rawText || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/^```json\s*/i, "")
@@ -23,13 +31,152 @@ function extractJsonObject(rawText) {
   try {
     return JSON.parse(cleaned);
   } catch {
-    const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
+    const openChar = expectArray ? "[" : "{";
+    const closeChar = expectArray ? "]" : "}";
+    const start = cleaned.indexOf(openChar);
+    const end = cleaned.lastIndexOf(closeChar);
     if (start !== -1 && end > start) {
       return JSON.parse(cleaned.slice(start, end + 1));
     }
     throw new Error("Model did not return valid JSON");
   }
+}
+
+function sanitizeEnrichedEntry(parsed, rawTerm, userMeaningZh = "") {
+  const finalTerm = String((parsed && parsed.term) || rawTerm)
+    .replace(/\s*\([^)]*\)/g, "")
+    .replace(/[\u2011\u2013]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const finalPos =
+    parsed && ALLOWED_POS.includes(parsed.pos)
+      ? parsed.pos
+      : finalTerm.includes(" ")
+      ? "片語"
+      : "名詞";
+
+  const finalTopic =
+    parsed && ALLOWED_TOPICS.includes(parsed.topic)
+      ? parsed.topic
+      : "分析與論證工具";
+
+  let finalIpa = String((parsed && parsed.ipa) || "").trim();
+  if (finalIpa && !finalIpa.startsWith("/")) finalIpa = `/${finalIpa}`;
+  if (finalIpa && !finalIpa.endsWith("/")) finalIpa = `${finalIpa}/`;
+
+  const finalExampleEn = String((parsed && parsed.exampleEn) || "")
+    .trim()
+    .replace(/^[“”"]+|[“”"]+$/g, "")
+    .trim();
+
+  return {
+    term: finalTerm,
+    corrected:
+      Boolean(parsed && parsed.corrected) ||
+      finalTerm.toLowerCase() !== String(rawTerm || "").trim().toLowerCase(),
+    ipa: finalIpa,
+    pos: finalPos,
+    topic: finalTopic,
+    meaningZh: String((parsed && parsed.meaningZh) || userMeaningZh || "").trim(),
+    meaningEn: String((parsed && parsed.meaningEn) || "").trim(),
+    exampleEn: finalExampleEn,
+    exampleZh: String((parsed && parsed.exampleZh) || "").trim(),
+    tip: String((parsed && parsed.tip) || "").trim(),
+  };
+}
+
+function buildSystemPrompt(isBatch) {
+  const formatInstruction = isBatch
+    ? `Given a numbered list of English words or phrases, return ONLY a single valid JSON array of objects (no markdown, no commentary, no wrapper object) with the EXACT same length and order as the input list. Each object MUST have these exact keys:`
+    : `Given an English word or phrase (which may contain a minor spelling typo, parenthetical note, or inflected verb form), return ONLY a single valid JSON object (no markdown, no commentary) with these exact keys:`;
+
+  return `You are an expert bilingual English–Hong Kong Traditional Chinese (香港繁體中文) lexicographer for an advanced vocabulary app modelled on New Yorker / Economist reading notes.
+${formatInstruction}
+{
+  "term": "Clean base English headword or phrase (fix spelling typos like Advocado -> Avocado; lemmatize inflected verbs like Circumvented -> Circumvent; remove parenthetical notes like '(in AI)' or '/' alternatives; use natural sentence case for phrases like 'Vendor lock-in' or 'Present a united front'; use standard ASCII hyphens)",
+  "corrected": true or false (true ONLY if you fixed a spelling typo or normalized the headword),
+  "ipa": "Accurate UK IPA transcription wrapped in slashes for the word or phrase, e.g. /ˌæv.əˈkɑː.dəʊ/ or /ˈven.də ˈlɒk.ɪn/",
+  "pos": "EXACTLY ONE of: ${ALLOWED_POS.join(", ")}",
+  "topic": "EXACTLY ONE of: ${ALLOWED_TOPICS.join(", ")}",
+  "meaningZh": "Concise, accurate Hong Kong Traditional Chinese meaning (use HK terms like 牛油果, 用家, 規例, 質素, 樽頸 instead of Taiwan terms; separate 2-3 senses with ；; NEVER write meta-references like 在本文中 or 在文中)",
+  "meaningEn": "Clear, concise plain English definition (1 sentence; NEVER write 'in this article')",
+  "exampleEn": "A complete, self-contained, natural 12–24 word English example sentence in New Yorker / Economist register. NO outer quotation marks, NO sentence fragments. MUST contain the exact target term (or a natural inflection) so a Cloze Quiz can blank it cleanly, and MUST match the exact sense in meaningZh.",
+  "exampleZh": "Natural, idiomatic Hong Kong Traditional Chinese translation of exampleEn",
+  "tip": "1–2 concise sentences in Hong Kong Traditional Chinese starting with concrete English collocations/prepositions ('常見搭配：...') and explaining register, grammar pattern, or nuance vs simpler everyday words. NEVER write generic filler like '常見於討論...' or English-only tips."
+}
+Rules:
+- Everyday food, lifestyle, art, hobbies, and culture belong to "文化、藝術與生活".
+- Science, nature, health, biology, climate, and systemic risk belong to "科學、健康與風險".
+- Use "分析與論證工具" ONLY for general analytical/argumentation vocabulary, not concrete everyday objects.`;
+}
+
+async function callOpenRouterWithRetry(apiKey, model, systemPrompt, userPrompt, isBatch) {
+  const maxAttempts = 2;
+  let lastError = null;
+  let lastStatus = 502;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+
+    try {
+      const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://vocab-app-seven-flax.vercel.app/",
+          "X-Title": "Vocab Learner",
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          max_tokens: isBatch ? 2600 : 700,
+          reasoning: { exclude: true },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+      });
+
+      clearTimeout(timer);
+
+      if (upstream.ok) {
+        const data = await upstream.json();
+        const content = data?.choices?.[0]?.message?.content || "";
+        return { data, content };
+      }
+
+      lastStatus = upstream.status;
+      const errBody = await upstream.text().catch(() => "");
+      lastError = `OpenRouter API error (${upstream.status}): ${errBody.slice(0, 240)}`;
+
+      if (attempt < maxAttempts && RETRYABLE_STATUSES.has(upstream.status)) {
+        await sleep(RETRY_DELAY_MS);
+        continue;
+      }
+      break;
+    } catch (err) {
+      clearTimeout(timer);
+      const isAbort = err && err.name === "AbortError";
+      lastStatus = isAbort ? 504 : 502;
+      lastError = isAbort
+        ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
+        : String(err && err.message ? err.message : err);
+
+      if (attempt < maxAttempts) {
+        await sleep(RETRY_DELAY_MS);
+        continue;
+      }
+    }
+  }
+
+  const error = new Error(lastError || "OpenRouter request failed");
+  error.statusCode = lastStatus;
+  throw error;
 }
 
 module.exports = async function handler(req, res) {
@@ -50,7 +197,79 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ error: "OPENROUTER_API_KEY is not configured on Vercel" });
   }
 
-  const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+  let body = {};
+  try {
+    body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
+  } catch {
+    return res.status(400).json({ error: "Invalid JSON request body" });
+  }
+
+  const model = process.env.OPENROUTER_MODEL || "openrouter/free";
+
+  // Batch mode: { items: [{ term, meaningZh? }, ...] } (up to MAX_BATCH_SIZE)
+  if (Array.isArray(body.items)) {
+    const items = body.items
+      .slice(0, MAX_BATCH_SIZE)
+      .map((it) => ({
+        term: String((it && it.term) || "").trim(),
+        meaningZh: String((it && it.meaningZh) || "").trim(),
+      }))
+      .filter((it) => it.term);
+
+    if (items.length === 0) {
+      return res.status(400).json({ error: "Missing required non-empty items array" });
+    }
+
+    const userPrompt = items
+      .map((it, idx) =>
+        it.meaningZh
+          ? `${idx + 1}. "${it.term}" (user Chinese hint: "${it.meaningZh}")`
+          : `${idx + 1}. "${it.term}"`
+      )
+      .join("\n");
+
+    try {
+      const { data, content } = await callOpenRouterWithRetry(
+        apiKey,
+        model,
+        buildSystemPrompt(true),
+        userPrompt,
+        true
+      );
+      const parsed = extractJsonValue(content, true);
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : parsed && Array.isArray(parsed.items)
+        ? parsed.items
+        : null;
+
+      if (!arr || arr.length === 0) {
+        return res.status(502).json({ error: "Model did not return a JSON array" });
+      }
+
+      const results = items.map((it, idx) =>
+        arr[idx] ? sanitizeEnrichedEntry(arr[idx], it.term, it.meaningZh) : null
+      );
+
+      return res.status(200).json({
+        items: results,
+        modelUsed: data?.model || model,
+      });
+    } catch (err) {
+      const status = err && err.statusCode === 429 ? 429 : err && err.statusCode === 504 ? 504 : 502;
+      return res.status(status).json({
+        error:
+          status === 429
+            ? "Rate limited by AI provider (429)"
+            : status === 504
+            ? "AI provider timed out (504)"
+            : "Failed to enrich batch via OpenRouter",
+        detail: String(err && err.message ? err.message : err),
+      });
+    }
+  }
+
+  // Single-word mode (backwards-compatible): { term, meaningZh? }
   const rawTerm = String(body.term || "").trim();
   const userMeaningZh = String(body.meaningZh || "").trim();
 
@@ -58,103 +277,34 @@ module.exports = async function handler(req, res) {
     return res.status(400).json({ error: "Missing required field: term" });
   }
 
-  const systemPrompt = `You are an expert bilingual English–Hong Kong Traditional Chinese (香港繁體中文) lexicographer for an advanced vocabulary app modelled on New Yorker / Economist reading notes.
-Given an English word or phrase (which may contain a minor spelling typo, parenthetical note, or inflected verb form), return ONLY a single valid JSON object (no markdown, no commentary) with these exact keys:
-{
-  "term": "Clean base English headword or phrase (fix spelling typos like Advocado -> Avocado; lemmatize inflected verbs like Circumvented -> Circumvent; remove parenthetical notes like '(in AI)' or '/' alternatives; use natural sentence case for phrases like 'Vendor lock-in' or 'Present a united front'; use standard ASCII hyphens)",
-  "corrected": true or false (true ONLY if you fixed a spelling typo or normalized the headword),
-  "ipa": "Accurate UK IPA transcription wrapped in slashes for the word or phrase, e.g. /ˌæv.əˈkɑː.dəʊ/ or /ˈven.də ˈlɒk.ɪn/",
-  "pos": "EXACTLY ONE of: ${ALLOWED_POS.join(", ")}",
-  "topic": "EXACTLY ONE of: ${ALLOWED_TOPICS.join(", ")}",
-  "meaningZh": "Concise, accurate Hong Kong Traditional Chinese meaning (use HK terms like 牛油果, 用家, 規例, 質素, 樽頸 instead of Taiwan terms; separate 2-3 senses with ；; NEVER write meta-references like 在本文中 or 在文中)",
-  "meaningEn": "Clear, concise plain English definition (1 sentence; NEVER write 'in this article')",
-  "exampleEn": "A complete, self-contained, natural 12–24 word English example sentence in New Yorker / Economist register. NO outer quotation marks, NO sentence fragments. MUST contain the exact target term (or a natural inflection) so a Cloze Quiz can blank it cleanly, and MUST match the exact sense in meaningZh.",
-  "exampleZh": "Natural, idiomatic Hong Kong Traditional Chinese translation of exampleEn",
-  "tip": "1–2 concise sentences in Hong Kong Traditional Chinese starting with concrete English collocations/prepositions ('常見搭配：...') and explaining register, grammar pattern, or nuance vs simpler everyday words. NEVER write generic filler like '常見於討論...' or English-only tips."
-}
-Rules:
-- Everyday food, lifestyle, art, hobbies, and culture belong to "文化、藝術與生活".
-- Science, nature, health, biology, climate, and systemic risk belong to "科學、健康與風險".
-- Use "分析與論證工具" ONLY for general analytical/argumentation vocabulary, not concrete everyday objects.`;
-
   const userPrompt = userMeaningZh
     ? `Word/phrase: "${rawTerm}"\nUser-supplied Chinese meaning hint: "${userMeaningZh}"`
     : `Word/phrase: "${rawTerm}"`;
 
-  const model = process.env.OPENROUTER_MODEL || "openrouter/free";
-
   try {
-    const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://vocab-app-seven-flax.vercel.app/",
-        "X-Title": "Vocab Learner",
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
-      }),
-    });
-
-    if (!upstream.ok) {
-      const errBody = await upstream.text();
-      return res.status(502).json({
-        error: `OpenRouter API error (${upstream.status})`,
-        detail: errBody.slice(0, 300),
-      });
-    }
-
-    const data = await upstream.json();
-    const content = data?.choices?.[0]?.message?.content || "";
-    const parsed = extractJsonObject(content);
-
-    const finalTerm = String(parsed.term || rawTerm)
-      .replace(/\s*\([^)]*\)/g, "")
-      .replace(/[\u2011\u2013]/g, "-")
-      .replace(/\s+/g, " ")
-      .trim();
-    const finalPos = ALLOWED_POS.includes(parsed.pos)
-      ? parsed.pos
-      : finalTerm.includes(" ")
-      ? "片語"
-      : "名詞";
-    const finalTopic = ALLOWED_TOPICS.includes(parsed.topic)
-      ? parsed.topic
-      : "分析與論證工具";
-
-    let finalIpa = String(parsed.ipa || "").trim();
-    if (finalIpa && !finalIpa.startsWith("/")) finalIpa = `/${finalIpa}`;
-    if (finalIpa && !finalIpa.endsWith("/")) finalIpa = `${finalIpa}/`;
-
-    const finalExampleEn = String(parsed.exampleEn || "")
-      .trim()
-      .replace(/^[“”"]+|[“”"]+$/g, "")
-      .trim();
+    const { data, content } = await callOpenRouterWithRetry(
+      apiKey,
+      model,
+      buildSystemPrompt(false),
+      userPrompt,
+      false
+    );
+    const parsed = extractJsonValue(content, false);
+    const entry = sanitizeEnrichedEntry(parsed, rawTerm, userMeaningZh);
 
     return res.status(200).json({
-      term: finalTerm,
-      corrected:
-        Boolean(parsed.corrected) ||
-        finalTerm.toLowerCase() !== rawTerm.toLowerCase(),
-      ipa: finalIpa,
-      pos: finalPos,
-      topic: finalTopic,
-      meaningZh: String(parsed.meaningZh || userMeaningZh || "").trim(),
-      meaningEn: String(parsed.meaningEn || "").trim(),
-      exampleEn: finalExampleEn,
-      exampleZh: String(parsed.exampleZh || "").trim(),
-      tip: String(parsed.tip || "").trim(),
+      ...entry,
       modelUsed: data?.model || model,
     });
   } catch (err) {
-    return res.status(500).json({
-      error: "Failed to enrich vocabulary via OpenRouter",
+    const status = err && err.statusCode === 429 ? 429 : err && err.statusCode === 504 ? 504 : 502;
+    return res.status(status).json({
+      error:
+        status === 429
+          ? "Rate limited by AI provider (429)"
+          : status === 504
+          ? "AI provider timed out (504)"
+          : "Failed to enrich vocabulary via OpenRouter",
       detail: String(err && err.message ? err.message : err),
     });
   }
