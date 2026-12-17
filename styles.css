@@ -1459,6 +1459,23 @@ button {
   background: var(--accent-gold-hover);
 }
 
+.batch-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.batch-actions-row .btn-full {
+  flex: 1;
+}
+
+.batch-cancel-btn {
+  flex-shrink: 0;
+  height: 50px;
+  padding: 0 18px;
+  font-size: 0.9rem;
+}
+
 .batch-summary-box {
   display: flex;
   flex-direction: column;
@@ -1479,6 +1496,10 @@ button {
 
 .batch-summary-skipped {
   color: var(--accent-gold);
+}
+
+.batch-summary-failed {
+  color: var(--danger-text);
 }
 
 /* Load More & Empty State */

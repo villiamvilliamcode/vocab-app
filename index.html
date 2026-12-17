@@ -200,10 +200,13 @@
       <!-- Quick Batch Paste Card (Top — Most Frequently Used) -->
       <div class="add-card">
         <h2 class="add-card-title">快速貼上批次匯入</h2>
-        <p class="modal-hint">每行輸入一個英文詞彙（系統會自動查詢中文意思、音標與例句），亦可自訂「英文 - 中文」格式。</p>
+        <p class="modal-hint">每行輸入一個英文詞彙（系統會自動分批查詢中文意思、音標與例句；每次建議最多 10 個），亦可自訂「英文 - 中文」格式。</p>
         <div class="form-grid">
           <textarea id="input-batch-paste" class="field-textarea" placeholder="Resilience&#10;Pragmatic&#10;Status quo&#10;Ephemeral - 短暫的"></textarea>
-          <button id="btn-batch-import" type="button" class="btn btn-primary btn-full">批次加入字庫</button>
+          <div class="batch-actions-row">
+            <button id="btn-batch-import" type="button" class="btn btn-primary btn-full">批次加入字庫</button>
+            <button id="btn-batch-cancel" type="button" class="btn btn-danger-outline batch-cancel-btn" hidden>停止</button>
+          </div>
           <div id="batch-summary-box" class="batch-summary-box" hidden></div>
         </div>
       </div>

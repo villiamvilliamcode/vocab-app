@@ -260,6 +260,7 @@
     inputTip: document.getElementById("input-tip"),
     inputBatchPaste: document.getElementById("input-batch-paste"),
     btnBatchImport: document.getElementById("btn-batch-import"),
+    btnBatchCancel: document.getElementById("btn-batch-cancel"),
     batchSummaryBox: document.getElementById("batch-summary-box"),
 
     // Quiz
@@ -1715,6 +1716,63 @@
     return bestTopic;
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 10000, externalSignal = null) {
+    const controller = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort();
+
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (timedOut) {
+        const timeoutErr = new Error("Request timed out");
+        timeoutErr.code = "TIMEOUT";
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+    }
+  }
+
+  function sleepWithSignal(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        reject(err);
+      };
+      const timer = setTimeout(() => {
+        if (signal) signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   async function translateToTraditionalChinese(text, isSingleTerm = false) {
     if (!text) return "";
     // Primary: Google Translate bilingual dictionary + neural endpoint (works in HK, no API key)
@@ -1722,7 +1780,7 @@
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-TW&dt=t&dt=bd&q=${encodeURIComponent(
         text
       )}`;
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url, {}, 6000);
       if (res.ok) {
         const data = await res.json();
         // If single term and bilingual dictionary glosses (data[1]) exist, pick top 2-3 crisp glosses
@@ -1761,8 +1819,10 @@
 
     // Fallback: MyMemory
     try {
-      const res = await fetch(
-        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|zh-TW`
+      const res = await fetchWithTimeout(
+        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|zh-TW`,
+        {},
+        6000
       );
       if (!res.ok) return "";
       const data = await res.json();
@@ -1777,38 +1837,98 @@
     }
   }
 
+  function mapAiPayloadToMeta(data, fallbackZh = "") {
+    if (!data || !data.term) return null;
+    return {
+      cleanWord: data.term,
+      corrected: Boolean(data.corrected),
+      ipa: data.ipa || "",
+      posZh: data.pos || (data.term.includes(" ") ? "片語" : "名詞"),
+      topic: data.topic || "分析與論證工具",
+      meaningZh: data.meaningZh || fallbackZh || "",
+      meaningEn: data.meaningEn || "",
+      exampleEn: data.exampleEn || "",
+      exampleZh: data.exampleZh || "",
+      tip: data.tip || "",
+      viaAi: true,
+    };
+  }
+
   async function fetchAiEnrichment(termInput, userMeaningZh = "") {
     if (!window.location.protocol.startsWith("http")) {
       return null;
     }
     try {
-      const res = await fetch("/api/enrich", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          term: termInput.trim(),
-          meaningZh: userMeaningZh.trim(),
-        }),
-      });
+      const res = await fetchWithTimeout(
+        "/api/enrich",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            term: termInput.trim(),
+            meaningZh: userMeaningZh.trim(),
+          }),
+        },
+        32000
+      );
       if (!res.ok) return null;
       const data = await res.json();
-      if (!data || !data.term) return null;
-      return {
-        cleanWord: data.term,
-        corrected: Boolean(data.corrected),
-        ipa: data.ipa || "",
-        posZh: data.pos || (data.term.includes(" ") ? "片語" : "名詞"),
-        topic: data.topic || "分析與論證工具",
-        meaningZh: data.meaningZh || userMeaningZh || "",
-        meaningEn: data.meaningEn || "",
-        exampleEn: data.exampleEn || "",
-        exampleZh: data.exampleZh || "",
-        tip: data.tip || "",
-        viaAi: true,
-      };
+      return mapAiPayloadToMeta(data, userMeaningZh);
     } catch (err) {
       console.warn("AI enrichment unavailable, falling back to dictionary:", err);
       return null;
+    }
+  }
+
+  async function fetchAiEnrichmentBatch(items, signal = null) {
+    if (!window.location.protocol.startsWith("http")) {
+      return { ok: false, reason: "離線模式無法連線至 AI 服務", items: [] };
+    }
+    try {
+      const res = await fetchWithTimeout(
+        "/api/enrich",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: items.map((it) => ({
+              term: it.term,
+              meaningZh: it.customZh || "",
+            })),
+          }),
+        },
+        45000,
+        signal
+      );
+
+      if (!res.ok) {
+        const reason =
+          res.status === 429
+            ? "AI 免費伺服器暫時繁忙（429），請稍候幾秒再重試"
+            : res.status === 504
+            ? "AI 查詢逾時（504），請再試一次"
+            : `AI 服務暫時無法使用（${res.status}）`;
+        return { ok: false, reason, status: res.status, items: [] };
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!data || !Array.isArray(data.items)) {
+        return { ok: false, reason: "AI 回傳格式異常，請重試", items: [] };
+      }
+
+      return {
+        ok: true,
+        items: items.map((it, idx) => mapAiPayloadToMeta(data.items[idx], it.customZh)),
+      };
+    } catch (err) {
+      if (err && err.name === "AbortError" && signal && signal.aborted) {
+        throw err;
+      }
+      const reason =
+        err && err.code === "TIMEOUT"
+          ? "連線逾時（請檢查網絡後再試）"
+          : "網絡連線異常，無法聯絡 AI 服務";
+      return { ok: false, reason, items: [] };
     }
   }
 
@@ -1823,8 +1943,10 @@
 
     // Fallback when offline or opening index.html via file://
     const [dictRes, wordZh] = await Promise.all([
-      fetch(
-        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`
+      fetchWithTimeout(
+        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`,
+        {},
+        6000
       ).catch(() => null),
       translateToTraditionalChinese(cleanWord, true),
     ]);
@@ -1835,7 +1957,12 @@
     let exampleEn = "";
 
     if (dictRes && dictRes.ok) {
-      const entries = await dictRes.json();
+      let entries = null;
+      try {
+        entries = await dictRes.json();
+      } catch {
+        entries = null;
+      }
       const entry = Array.isArray(entries) ? entries[0] : null;
       if (entry) {
         ipa = entry.phonetic || "";
@@ -2169,15 +2296,26 @@
     );
   }
 
-  function renderBatchSummary(addedTerms, skippedExisting, skippedInBatch) {
+  const BATCH_CHUNK_SIZE = 5;
+  const BATCH_CHUNK_DELAY_MS = 2000;
+  let batchImportAbortController = null;
+
+  function renderBatchSummary(
+    addedTerms,
+    skippedExisting,
+    skippedInBatch,
+    failedTerms = [],
+    failReason = "",
+    wasCancelled = false
+  ) {
     const lines = [];
     if (addedTerms.length > 0) {
       lines.push(
-        `<span class="batch-summary-added">✓ 已新增 ${addedTerms.length} 個詞彙：${escapeHtml(
+        `<span class="batch-summary-added">✓ 已新增並儲存 ${addedTerms.length} 個詞彙：${escapeHtml(
           addedTerms.join(", ")
         )}</span>`
       );
-    } else {
+    } else if (failedTerms.length === 0 && !wasCancelled) {
       lines.push(`<span class="batch-summary-skipped">未新增任何詞彙（全部均已存在於字庫或重複）</span>`);
     }
     if (skippedExisting.length > 0) {
@@ -2194,12 +2332,23 @@
         )}</span>`
       );
     }
+    if (failedTerms.length > 0) {
+      const reasonText = failReason ? `（${escapeHtml(failReason)}）` : "";
+      const prefix = wasCancelled ? "⏹ 已停止，尚餘" : "⚠ 未能查詢";
+      lines.push(
+        `<span class="batch-summary-failed">${prefix} ${failedTerms.length} 個詞彙${reasonText}：${escapeHtml(
+          failedTerms.join(", ")
+        )}。已保留於上方輸入框，可直接再按重試。</span>`
+      );
+    }
 
     dom.batchSummaryBox.innerHTML = lines.join("");
     dom.batchSummaryBox.hidden = false;
   }
 
   async function handleBatchImport() {
+    if (batchImportAbortController) return;
+
     const raw = dom.inputBatchPaste.value.trim();
     if (!raw) {
       showToast("請先貼上至少一行詞彙");
@@ -2227,11 +2376,11 @@
       if (uniqueBatchMap.has(key)) {
         const prev = uniqueBatchMap.get(key);
         if (!prev.customZh && customZh) {
-          uniqueBatchMap.set(key, { term, customZh, key });
+          uniqueBatchMap.set(key, { term, customZh, key, rawLine: line });
         }
         skippedInBatch.push(term);
       } else {
-        uniqueBatchMap.set(key, { term, customZh, key });
+        uniqueBatchMap.set(key, { term, customZh, key, rawLine: line });
       }
     }
 
@@ -2254,96 +2403,189 @@
       return;
     }
 
+    batchImportAbortController = new AbortController();
+    const signal = batchImportAbortController.signal;
+
     dom.btnBatchImport.disabled = true;
-    const added = [];
+    dom.inputBatchPaste.disabled = true;
+    if (dom.btnBatchCancel) dom.btnBatchCancel.hidden = false;
+
+    const allAddedTerms = [];
     const addedKeys = new Set();
+    const failedItems = [];
+    let lastFailReason = "";
+    let wasCancelled = false;
 
     try {
-      // Pass 3: Enrich remaining words & re-check post-AI typo corrections
-      for (let i = 0; i < toEnrich.length; i++) {
-        const { term, customZh } = toEnrich[i];
-        dom.btnBatchImport.textContent = `AI 正在查詢並生成例句 (${i + 1} / ${toEnrich.length})...`;
+      // Pass 3: Enrich in chunks of 5 with spacing delay & incremental save
+      for (let start = 0; start < toEnrich.length; start += BATCH_CHUNK_SIZE) {
+        if (signal.aborted) {
+          wasCancelled = true;
+          failedItems.push(...toEnrich.slice(start));
+          break;
+        }
 
-        const meta = await fetchWordMetadata(term, customZh);
-        const finalTerm = meta.cleanWord || term;
-        const finalKey = normalizeTermKey(finalTerm);
+        const chunk = toEnrich.slice(start, start + BATCH_CHUNK_SIZE);
+        const end = start + chunk.length;
 
-        if (existingKeys.has(finalKey)) {
-          skippedExisting.push(
-            meta.corrected ? `${term} → ${finalTerm}` : finalTerm
+        if (start > 0) {
+          dom.btnBatchImport.textContent = `稍候片刻避免限流，準備查詢第 ${start + 1}–${end} / ${toEnrich.length} 個...`;
+          try {
+            await sleepWithSignal(BATCH_CHUNK_DELAY_MS, signal);
+          } catch {
+            wasCancelled = true;
+            failedItems.push(...toEnrich.slice(start));
+            break;
+          }
+        }
+
+        dom.btnBatchImport.textContent =
+          chunk.length === 1
+            ? `AI 正在查詢 (${end} / ${toEnrich.length})...`
+            : `AI 正在查詢第 ${start + 1}–${end} / ${toEnrich.length} 個詞彙...`;
+
+        let batchRes;
+        try {
+          batchRes = await fetchAiEnrichmentBatch(chunk, signal);
+        } catch (err) {
+          if (err && err.name === "AbortError" && signal.aborted) {
+            wasCancelled = true;
+            failedItems.push(...toEnrich.slice(start));
+            break;
+          }
+          batchRes = { ok: false, reason: "查詢過程發生錯誤", items: [] };
+        }
+
+        if (!batchRes.ok) {
+          lastFailReason = batchRes.reason || "AI 查詢失敗";
+          failedItems.push(...chunk);
+          // Show live summary right away so user sees previously saved chunks are safe
+          renderBatchSummary(
+            allAddedTerms,
+            skippedExisting,
+            skippedInBatch,
+            failedItems.map((it) => it.term),
+            lastFailReason,
+            false
           );
           continue;
         }
-        if (addedKeys.has(finalKey)) {
-          skippedInBatch.push(
-            meta.corrected ? `${term} → ${finalTerm}` : finalTerm
-          );
-          continue;
+
+        const chunkAdded = [];
+        for (let j = 0; j < chunk.length; j++) {
+          const item = chunk[j];
+          const meta = batchRes.items[j];
+          if (!meta || (!meta.meaningZh && !item.customZh)) {
+            lastFailReason = lastFailReason || "部分詞彙未能取得完整釋義";
+            failedItems.push(item);
+            continue;
+          }
+
+          const finalTerm = meta.cleanWord || item.term;
+          const finalKey = normalizeTermKey(finalTerm);
+
+          if (existingKeys.has(finalKey)) {
+            skippedExisting.push(
+              meta.corrected ? `${item.term} → ${finalTerm}` : finalTerm
+            );
+            continue;
+          }
+          if (addedKeys.has(finalKey)) {
+            skippedInBatch.push(
+              meta.corrected ? `${item.term} → ${finalTerm}` : finalTerm
+            );
+            continue;
+          }
+
+          addedKeys.add(finalKey);
+          existingKeys.add(finalKey);
+          const pos = meta.posZh || (finalTerm.includes(" ") ? "片語" : "名詞");
+          const meaningZh = item.customZh || meta.meaningZh;
+          const topic =
+            meta.topic ||
+            inferEstablishedTopic(finalTerm, meta.meaningEn, meaningZh, meta.exampleEn);
+          const isPhrase =
+            finalTerm.includes(" ") || pos === "片語" || pos === "名詞片語";
+
+          chunkAdded.push({
+            id: `custom-${Date.now()}-${start + j}-${Math.random().toString(36).slice(2, 6)}`,
+            term: finalTerm,
+            ipa: meta.ipa,
+            meaningZh,
+            meaningEn: meta.meaningEn,
+            topic,
+            topicEn: topic,
+            moduleNum: 0,
+            pos,
+            wordType: isPhrase ? "片語" : "單字",
+            exampleEn: meta.exampleEn,
+            exampleZh: meta.exampleZh,
+            tip: meta.tip,
+            freq: 1,
+            mastered: false,
+            correctCount: 0,
+            wrongCount: 0,
+            createdAt: Date.now() + start + j,
+            isCustom: true,
+          });
+          allAddedTerms.push(finalTerm);
         }
 
-        addedKeys.add(finalKey);
-        const pos = meta.posZh || (finalTerm.includes(" ") ? "片語" : "名詞");
-        const meaningZh = customZh || meta.meaningZh || "（待補充中文意思）";
-        const topic =
-          meta.topic ||
-          inferEstablishedTopic(finalTerm, meta.meaningEn, meaningZh, meta.exampleEn);
-        const isPhrase =
-          finalTerm.includes(" ") || pos === "片語" || pos === "名詞片語";
+        // Incremental commit: immediately save each completed chunk!
+        if (chunkAdded.length > 0) {
+          state.words = [...chunkAdded.reverse(), ...state.words];
+          state.filters.status = "all";
+          state.filters.topic = "all";
+          state.filters.pos = "all";
+          state.filters.sort = "newest";
+          state.visibleLimit = PAGE_SIZE;
 
-        added.push({
-          id: `custom-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-          term: finalTerm,
-          ipa: meta.ipa,
-          meaningZh,
-          meaningEn: meta.meaningEn,
-          topic,
-          topicEn: topic,
-          moduleNum: 0,
-          pos,
-          wordType: isPhrase ? "片語" : "單字",
-          exampleEn: meta.exampleEn,
-          exampleZh: meta.exampleZh,
-          tip: meta.tip,
-          freq: 1,
-          mastered: false,
-          correctCount: 0,
-          wrongCount: 0,
-          createdAt: Date.now() + i,
-          isCustom: true,
-        });
+          saveState();
+          renderHero();
+          renderFilterPills();
+          renderLibrary();
+        }
       }
 
-      const addedTerms = added.map((w) => w.term);
-      renderBatchSummary(addedTerms, skippedExisting, skippedInBatch);
+      // Option A: Keep ONLY failed/remaining lines in textarea for 1-tap retry
+      dom.inputBatchPaste.value = failedItems.map((it) => it.rawLine).join("\n");
 
-      if (added.length === 0) {
-        showToast("未新增任何詞彙（均已存在或重複）");
-        return;
-      }
+      renderBatchSummary(
+        allAddedTerms,
+        skippedExisting,
+        skippedInBatch,
+        failedItems.map((it) => it.term),
+        lastFailReason,
+        wasCancelled
+      );
 
-      state.words = [...added.reverse(), ...state.words];
-      state.filters.status = "all";
-      state.filters.topic = "all";
-      state.filters.pos = "all";
-      state.filters.sort = "newest";
-      state.visibleLimit = PAGE_SIZE;
-
-      saveState();
-      renderHero();
-      renderFilterPills();
-      renderLibrary();
-
-      dom.inputBatchPaste.value = "";
       const totalSkipped = skippedExisting.length + skippedInBatch.length;
-      if (totalSkipped === 0) {
+      if (wasCancelled) {
+        showToast(
+          allAddedTerms.length > 0
+            ? `已停止匯入，並已儲存 ${allAddedTerms.length} 個詞彙`
+            : "已停止批次匯入"
+        );
+      } else if (failedItems.length > 0) {
+        showToast(
+          allAddedTerms.length > 0
+            ? `已儲存 ${allAddedTerms.length} 個，${failedItems.length} 個可再按重試`
+            : `未能查詢 ${failedItems.length} 個詞彙，請稍後再按重試`
+        );
+      } else if (allAddedTerms.length === 0) {
+        showToast("未新增任何詞彙（均已存在或重複）");
+      } else if (totalSkipped === 0) {
         switchTab("library");
-        showToast(`已批次加入 ${added.length} 個詞彙`);
+        showToast(`已批次加入 ${allAddedTerms.length} 個詞彙`);
       } else {
-        showToast(`已新增 ${added.length} 個詞彙，略過 ${totalSkipped} 個重複`);
+        showToast(`已新增 ${allAddedTerms.length} 個詞彙，略過 ${totalSkipped} 個重複`);
       }
     } finally {
+      batchImportAbortController = null;
       dom.btnBatchImport.disabled = false;
+      dom.inputBatchPaste.disabled = false;
       dom.btnBatchImport.textContent = "批次加入字庫";
+      if (dom.btnBatchCancel) dom.btnBatchCancel.hidden = true;
     }
   }
 
@@ -3200,6 +3442,13 @@
       lookupEnglishDictionary(dom.inputTerm.value);
     });
     dom.btnBatchImport.addEventListener("click", handleBatchImport);
+    if (dom.btnBatchCancel) {
+      dom.btnBatchCancel.addEventListener("click", () => {
+        if (batchImportAbortController) {
+          batchImportAbortController.abort();
+        }
+      });
+    }
 
     // Settings modal controls
     dom.toggleAutoMaster.addEventListener("change", (e) => {
