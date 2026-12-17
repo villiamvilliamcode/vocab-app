@@ -13,14 +13,14 @@ const ALLOWED_TOPICS = [
 const ALLOWED_POS = ["名詞", "動詞", "形容詞", "副詞", "名詞片語", "片語"];
 const MAX_BATCH_SIZE = 5;
 const UPSTREAM_TIMEOUT_MS = 18000;
-const RETRY_DELAY_MS = 1500;
+const RETRY_DELAY_MS = 1200;
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function extractJsonValue(rawText, expectArray = false) {
+function extractJsonObject(rawText) {
   const cleaned = String(rawText || "")
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/^```json\s*/i, "")
@@ -28,17 +28,24 @@ function extractJsonValue(rawText, expectArray = false) {
     .replace(/```\s*$/i, "")
     .trim();
 
+  if (!cleaned) {
+    throw new Error("Model returned empty content");
+  }
+
   try {
     return JSON.parse(cleaned);
   } catch {
-    const openChar = expectArray ? "[" : "{";
-    const closeChar = expectArray ? "]" : "}";
-    const start = cleaned.indexOf(openChar);
-    const end = cleaned.lastIndexOf(closeChar);
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
     if (start !== -1 && end > start) {
       return JSON.parse(cleaned.slice(start, end + 1));
     }
-    throw new Error("Model did not return valid JSON");
+    const arrStart = cleaned.indexOf("[");
+    const arrEnd = cleaned.lastIndexOf("]");
+    if (arrStart !== -1 && arrEnd > arrStart) {
+      return JSON.parse(cleaned.slice(arrStart, arrEnd + 1));
+    }
+    throw new Error(`Invalid JSON preview: ${cleaned.slice(0, 140)}`);
   }
 }
 
@@ -88,7 +95,7 @@ function sanitizeEnrichedEntry(parsed, rawTerm, userMeaningZh = "") {
 
 function buildSystemPrompt(isBatch) {
   const formatInstruction = isBatch
-    ? `Given a numbered list of English words or phrases, return ONLY a single valid JSON array of objects (no markdown, no commentary, no wrapper object) with the EXACT same length and order as the input list. Each object MUST have these exact keys:`
+    ? `Given a numbered list of English words or phrases, return ONLY a valid JSON object of the form { "items": [ ... ] } (no markdown, no commentary) where "items" has the EXACT same length and order as the input list. Each object inside "items" MUST have these exact keys:`
     : `Given an English word or phrase (which may contain a minor spelling typo, parenthetical note, or inflected verb form), return ONLY a single valid JSON object (no markdown, no commentary) with these exact keys:`;
 
   return `You are an expert bilingual English–Hong Kong Traditional Chinese (香港繁體中文) lexicographer for an advanced vocabulary app modelled on New Yorker / Economist reading notes.
@@ -111,96 +118,183 @@ Rules:
 - Use "分析與論證工具" ONLY for general analytical/argumentation vocabulary, not concrete everyday objects.`;
 }
 
-async function callOpenRouterWithRetry(apiKey, model, systemPrompt, userPrompt, isBatch) {
-  const maxAttempts = 2;
-  let lastError = null;
-  let lastStatus = 502;
+async function fetchProviderJson({
+  providerName,
+  endpoint,
+  headers,
+  payload,
+  isBatch,
+  attempt,
+}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
+  const startedAt = Date.now();
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-    const startedAt = Date.now();
+  try {
+    const upstream = await fetch(endpoint, {
+      method: "POST",
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify(payload),
+    });
 
-    try {
-      const upstream = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          "HTTP-Referer": "https://vocab-app-seven-flax.vercel.app/",
-          "X-Title": "Vocab Learner",
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          max_tokens: isBatch ? 1600 : 650,
-          reasoning: { effort: "minimal", exclude: true },
-          provider: { sort: "throughput" },
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-        }),
-      });
+    clearTimeout(timer);
+    const elapsedMs = Date.now() - startedAt;
 
-      clearTimeout(timer);
-      const elapsedMs = Date.now() - startedAt;
-
-      if (upstream.ok) {
-        const data = await upstream.json();
-        const content = data?.choices?.[0]?.message?.content || "";
-        console.log("[enrich] ok", {
-          isBatch,
-          attempt,
-          modelUsed: data?.model || model,
-          elapsedMs,
-        });
-        return { data, content };
-      }
-
-      lastStatus = upstream.status;
+    if (!upstream.ok) {
       const errBody = await upstream.text().catch(() => "");
-      lastError = `OpenRouter API error (${upstream.status}): ${errBody.slice(0, 240)}`;
-      console.error("[enrich] upstream error", {
+      console.error(`[enrich:${providerName}] upstream error`, {
         isBatch,
         attempt,
         status: upstream.status,
         elapsedMs,
-        detail: errBody.slice(0, 160),
+        detail: errBody.slice(0, 180),
       });
+      const err = new Error(`${providerName} error (${upstream.status}): ${errBody.slice(0, 200)}`);
+      err.statusCode = upstream.status;
+      err.retryable = RETRYABLE_STATUSES.has(upstream.status);
+      throw err;
+    }
 
-      if (attempt < maxAttempts && RETRYABLE_STATUSES.has(upstream.status)) {
-        await sleep(RETRY_DELAY_MS);
-        continue;
+    const data = await upstream.json();
+    const content = data?.choices?.[0]?.message?.content || "";
+    const modelUsed = data?.model || payload.model;
+
+    const parsed = extractJsonObject(content);
+    if (isBatch) {
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : parsed && Array.isArray(parsed.items)
+        ? parsed.items
+        : null;
+      if (!arr || arr.length === 0) {
+        throw new Error(`Batch response missing items array: ${content.slice(0, 140)}`);
       }
-      break;
-    } catch (err) {
-      clearTimeout(timer);
-      const elapsedMs = Date.now() - startedAt;
-      const isAbort = err && err.name === "AbortError";
-      lastStatus = isAbort ? 504 : 502;
-      lastError = isAbort
-        ? `Upstream timeout after ${UPSTREAM_TIMEOUT_MS}ms`
-        : String(err && err.message ? err.message : err);
-      console.error("[enrich] fetch exception", {
+      console.log(`[enrich:${providerName}] ok`, {
         isBatch,
         attempt,
-        status: lastStatus,
+        modelUsed,
         elapsedMs,
-        error: lastError,
+        returnedCount: arr.length,
       });
+      return { parsed: arr, modelUsed, provider: providerName };
+    }
 
-      if (attempt < maxAttempts) {
-        await sleep(RETRY_DELAY_MS);
-        continue;
+    console.log(`[enrich:${providerName}] ok`, {
+      isBatch,
+      attempt,
+      modelUsed,
+      elapsedMs,
+    });
+    return { parsed, modelUsed, provider: providerName };
+  } catch (err) {
+    clearTimeout(timer);
+    const elapsedMs = Date.now() - startedAt;
+    if (err && err.name === "AbortError") {
+      console.error(`[enrich:${providerName}] timeout`, { isBatch, attempt, elapsedMs });
+      const timeoutErr = new Error(`${providerName} timeout after ${UPSTREAM_TIMEOUT_MS}ms`);
+      timeoutErr.statusCode = 504;
+      timeoutErr.retryable = true;
+      throw timeoutErr;
+    }
+    if (!err.statusCode) {
+      console.error(`[enrich:${providerName}] parse/network error`, {
+        isBatch,
+        attempt,
+        elapsedMs,
+        error: String(err.message || err).slice(0, 200),
+      });
+      err.statusCode = 502;
+      err.retryable = true;
+    }
+    throw err;
+  }
+}
+
+async function runEnrichment(req, systemPrompt, userPrompt, isBatch) {
+  const gatewayEnabled =
+    process.env.ENABLE_AI_GATEWAY === "true" || Boolean(process.env.AI_GATEWAY_API_KEY);
+  const gatewayToken =
+    process.env.AI_GATEWAY_API_KEY ||
+    process.env.VERCEL_OIDC_TOKEN ||
+    req.headers["x-vercel-oidc-token"] ||
+    "";
+  const openRouterKey = process.env.OPENROUTER_API_KEY || "";
+
+  let lastError = null;
+
+  // 1. Optional Primary: Vercel AI Gateway (e.g. google/gemini-2.5-flash-lite via US/EU Vertex AI)
+  if (gatewayEnabled && gatewayToken) {
+    const gwModel = process.env.AI_GATEWAY_MODEL || "google/gemini-2.5-flash-lite";
+    try {
+      return await fetchProviderJson({
+        providerName: "vercel-ai-gateway",
+        endpoint: "https://ai-gateway.vercel.sh/v1/chat/completions",
+        headers: {
+          Authorization: `Bearer ${gatewayToken}`,
+          "Content-Type": "application/json",
+        },
+        payload: {
+          model: gwModel,
+          temperature: 0.2,
+          max_tokens: isBatch ? 2200 : 750,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        },
+        isBatch,
+        attempt: 1,
+      });
+    } catch (err) {
+      lastError = err;
+      // Gracefully fall back to OpenRouter below
+    }
+  }
+
+  // 2. Fallback / Default Free: OpenRouter with json_object filtering + JSON-parse retry
+  if (openRouterKey) {
+    const orModel = process.env.OPENROUTER_MODEL || "openrouter/free";
+    const maxAttempts = 2;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await fetchProviderJson({
+          providerName: "openrouter",
+          endpoint: "https://openrouter.ai/api/v1/chat/completions",
+          headers: {
+            Authorization: `Bearer ${openRouterKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://vocab-app-seven-flax.vercel.app/",
+            "X-Title": "Vocab Learner",
+          },
+          payload: {
+            model: orModel,
+            temperature: 0.2,
+            max_tokens: isBatch ? 2400 : 800,
+            response_format: { type: "json_object" },
+            provider: { sort: "throughput" },
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+          },
+          isBatch,
+          attempt,
+        });
+      } catch (err) {
+        lastError = err;
+        if (attempt < maxAttempts && err.retryable) {
+          await sleep(RETRY_DELAY_MS);
+          continue;
+        }
+        break;
       }
     }
   }
 
-  const error = new Error(lastError || "OpenRouter request failed");
-  error.statusCode = lastStatus;
-  throw error;
+  throw lastError || new Error("No AI provider configured (set OPENROUTER_API_KEY or ENABLE_AI_GATEWAY=true)");
 }
 
 module.exports = async function handler(req, res) {
@@ -216,19 +310,12 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: "Method not allowed" });
   }
 
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: "OPENROUTER_API_KEY is not configured on Vercel" });
-  }
-
   let body = {};
   try {
     body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body || {};
   } catch {
     return res.status(400).json({ error: "Invalid JSON request body" });
   }
-
-  const model = process.env.OPENROUTER_MODEL || "openrouter/free";
 
   // Batch mode: { items: [{ term, meaningZh? }, ...] } (up to MAX_BATCH_SIZE)
   if (Array.isArray(body.items)) {
@@ -253,23 +340,12 @@ module.exports = async function handler(req, res) {
       .join("\n");
 
     try {
-      const { data, content } = await callOpenRouterWithRetry(
-        apiKey,
-        model,
+      const { parsed: arr, modelUsed, provider } = await runEnrichment(
+        req,
         buildSystemPrompt(true),
         userPrompt,
         true
       );
-      const parsed = extractJsonValue(content, true);
-      const arr = Array.isArray(parsed)
-        ? parsed
-        : parsed && Array.isArray(parsed.items)
-        ? parsed.items
-        : null;
-
-      if (!arr || arr.length === 0) {
-        return res.status(502).json({ error: "Model did not return a JSON array" });
-      }
 
       const results = items.map((it, idx) =>
         arr[idx] ? sanitizeEnrichedEntry(arr[idx], it.term, it.meaningZh) : null
@@ -277,7 +353,8 @@ module.exports = async function handler(req, res) {
 
       return res.status(200).json({
         items: results,
-        modelUsed: data?.model || model,
+        modelUsed,
+        provider,
       });
     } catch (err) {
       const status = err && err.statusCode === 429 ? 429 : err && err.statusCode === 504 ? 504 : 502;
@@ -287,7 +364,7 @@ module.exports = async function handler(req, res) {
             ? "Rate limited by AI provider (429)"
             : status === 504
             ? "AI provider timed out (504)"
-            : "Failed to enrich batch via OpenRouter",
+            : "Failed to enrich batch via AI provider",
         detail: String(err && err.message ? err.message : err),
       });
     }
@@ -306,19 +383,18 @@ module.exports = async function handler(req, res) {
     : `Word/phrase: "${rawTerm}"`;
 
   try {
-    const { data, content } = await callOpenRouterWithRetry(
-      apiKey,
-      model,
+    const { parsed, modelUsed, provider } = await runEnrichment(
+      req,
       buildSystemPrompt(false),
       userPrompt,
       false
     );
-    const parsed = extractJsonValue(content, false);
     const entry = sanitizeEnrichedEntry(parsed, rawTerm, userMeaningZh);
 
     return res.status(200).json({
       ...entry,
-      modelUsed: data?.model || model,
+      modelUsed,
+      provider,
     });
   } catch (err) {
     const status = err && err.statusCode === 429 ? 429 : err && err.statusCode === 504 ? 504 : 502;
@@ -328,7 +404,7 @@ module.exports = async function handler(req, res) {
           ? "Rate limited by AI provider (429)"
           : status === 504
           ? "AI provider timed out (504)"
-          : "Failed to enrich vocabulary via OpenRouter",
+          : "Failed to enrich vocabulary via AI provider",
       detail: String(err && err.message ? err.message : err),
     });
   }
